@@ -9,6 +9,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import FireTVClient
 from .const import CONF_WATCHDOG_PASSWORD, CONF_WATCHDOG_URL, WATCHDOG_DEVICE
 from .coordinator import FireTVConfigEntry, FireTVCoordinator, FireTVData, WatchdogCoordinator
+from .sleep_timer import async_remove_store
 from .watchdog import WatchdogClient
 
 # The watchdog's platforms add nothing unless its address is set in the options.
@@ -28,6 +29,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
     host = entry.data[CONF_HOST]
     tv = FireTVCoordinator(hass, entry, FireTVClient(session, host, entry.data[CONF_TOKEN]))
     await tv.async_config_entry_first_refresh()
+    # After the first refresh, so a timer that ended during a restart knows whether the TV is on.
+    await tv.sleep_timer.async_load()
+    entry.async_on_unload(tv.sleep_timer.unload)
     watchdog = None
     if url := entry.options.get(CONF_WATCHDOG_URL):
         client = WatchdogClient(
@@ -42,3 +46,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
 
 async def async_unload_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bool:
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> None:
+    await async_remove_store(hass, entry.entry_id)

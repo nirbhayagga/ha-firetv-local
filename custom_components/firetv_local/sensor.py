@@ -1,4 +1,4 @@
-"""When the TV last booted, as the firetv-reclaim watchdog saw it."""
+"""When the sleep timer ends, and when the TV last booted, as the firetv-reclaim watchdog saw it."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import FireTVConfigEntry, WatchdogCoordinator
-from .entity import WatchdogEntity, setup_watchdog_platform
+from .coordinator import FireTVConfigEntry, FireTVCoordinator, WatchdogCoordinator
+from .entity import FireTVEntity, WatchdogEntity, setup_watchdog_platform
 
 PARALLEL_UPDATES = 0
 
@@ -18,6 +18,7 @@ PARALLEL_UPDATES = 0
 async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
+    async_add_entities([SleepTimerEndsSensor(entry.runtime_data.tv)])
     setup_watchdog_platform(entry, async_add_entities, lambda watchdog: [LastBootSensor(watchdog)])
 
 
@@ -40,3 +41,18 @@ class LastBootSensor(WatchdogEntity, SensorEntity):
     def _handle_coordinator_update(self) -> None:
         self._read()
         super()._handle_coordinator_update()
+
+
+class SleepTimerEndsSensor(FireTVEntity, SensorEntity):
+    """When the sleep timer puts the TV to sleep; unknown while it's off."""
+
+    _attr_translation_key = "sleep_timer_ends"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_assumed_state = False
+
+    def __init__(self, coordinator: FireTVCoordinator) -> None:
+        super().__init__(coordinator, "sleep_timer_ends")
+
+    @property
+    def native_value(self) -> datetime | None:
+        return self.coordinator.sleep_timer.ends

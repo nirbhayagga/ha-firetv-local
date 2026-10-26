@@ -1,13 +1,17 @@
-"""What the Home button and the remote's buttons open, set through the firetv-reclaim watchdog."""
+"""The sleep timer, and what the Home button and the remote's buttons open, set through the
+firetv-reclaim watchdog."""
 
 from __future__ import annotations
+
+from datetime import timedelta
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .coordinator import FireTVConfigEntry, WatchdogCoordinator
-from .entity import WatchdogEntity, setup_watchdog_platform
+from .const import SLEEP_TIMER_PRESETS
+from .coordinator import FireTVConfigEntry, FireTVCoordinator, WatchdogCoordinator
+from .entity import FireTVEntity, WatchdogEntity, setup_watchdog_platform
 
 PARALLEL_UPDATES = 1
 
@@ -15,6 +19,8 @@ PARALLEL_UPDATES = 1
 async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
+    async_add_entities([SleepTimerSelect(entry.runtime_data.tv)])
+
     def make(watchdog: WatchdogCoordinator) -> list[WatchdogEntity]:
         buttons = watchdog.data.choices.get("buttons", [])
         return [HomeAppSelect(watchdog), *(ButtonSelect(watchdog, b["key"], b["name"]) for b in buttons)]
@@ -85,3 +91,45 @@ class ButtonSelect(TargetSelect):
 
     async def _set(self, value: str) -> None:
         await self.coordinator.save(buttons={**self.settings.get("buttons", {}), self._key: value})
+
+
+SLEEP_TIMER_OFF = "Off"
+
+
+def duration_label(duration: timedelta) -> str:
+    """ "30 minutes", or "1:30:30" for a length with seconds."""
+    seconds = int(duration.total_seconds())
+    if seconds % 60:
+        return str(timedelta(seconds=seconds))
+    return "1 minute" if seconds == 60 else f"{seconds // 60} minutes"
+
+
+class SleepTimerSelect(FireTVEntity, SelectEntity):
+    """Starts the sleep timer, or clears it with Off. A length set with the action joins the options."""
+
+    _attr_translation_key = "sleep_timer"
+    _attr_assumed_state = False
+
+    def __init__(self, coordinator: FireTVCoordinator) -> None:
+        super().__init__(coordinator, "sleep_timer")
+
+    def _lengths(self) -> dict[str, timedelta]:
+        lengths = {timedelta(minutes=minutes) for minutes in SLEEP_TIMER_PRESETS}
+        if (current := self.coordinator.sleep_timer.duration) is not None:
+            lengths.add(current)
+        return {duration_label(length): length for length in sorted(lengths)}
+
+    @property
+    def options(self) -> list[str]:
+        return [SLEEP_TIMER_OFF, *self._lengths()]
+
+    @property
+    def current_option(self) -> str:
+        duration = self.coordinator.sleep_timer.duration
+        return SLEEP_TIMER_OFF if duration is None else duration_label(duration)
+
+    async def async_select_option(self, option: str) -> None:
+        if option == SLEEP_TIMER_OFF:
+            self.coordinator.sleep_timer.clear()
+        else:
+            self.coordinator.sleep_timer.start(self._lengths()[option])

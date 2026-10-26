@@ -13,3 +13,21 @@ send_text:
       default: false
       selector:
         boolean:
+
+set_sleep_timer:
+  target:
+    entity:
+      integration: firetv_local
+      domain: media_player
+  fields:
+    duration:
+      required: true
+      example: "00:30:00"
+      selector:
+        duration:
+
+clear_sleep_timer:
+  target:
+    entity:
+      integration: firetv_local
+      domain: media_player

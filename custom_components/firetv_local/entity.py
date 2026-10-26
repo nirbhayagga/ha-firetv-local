@@ -75,9 +75,7 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
         return result
 
     async def _sleep(self) -> None:
-        await self._call(self.coordinator.client.press("sleep"), turns_on=False)
-        self.coordinator.assumed_on = False
-        self.coordinator.async_update_listeners()
+        await self._call(self.coordinator.sleep(), turns_on=False)
 
     async def _wake(self) -> None:
         await self._call(self.coordinator.client.wake())

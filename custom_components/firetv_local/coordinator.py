@@ -27,6 +27,7 @@ from .const import (
     SCAN_INTERVAL,
     WATCHDOG_INTERVAL,
 )
+from .sleep_timer import SleepTimer
 from .watchdog import WatchdogClient, WatchdogError
 
 
@@ -86,6 +87,9 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         # Read along with the app list; empty until the device answers.
         self.status: dict[str, Any] = {}
         self.properties: dict[str, Any] = {}
+        self.sleep_timer = SleepTimer(
+            hass, entry.entry_id, self._sleep_timer_ended, self.async_update_listeners
+        )
 
     @property
     def is_on(self) -> bool:
@@ -135,6 +139,24 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         for device in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
             if self.sw_version and device.sw_version != self.sw_version:
                 registry.async_update_device(device.id, sw_version=self.sw_version)
+
+    async def sleep(self) -> None:
+        """Puts the TV to sleep, which also clears the sleep timer."""
+        await self.client.press("sleep")
+        self.assumed_on = False
+        self.sleep_timer.clear()
+        self.async_update_listeners()
+
+    async def _sleep_timer_ended(self) -> None:
+        """Puts the TV to sleep, unless it's already off. No one's waiting on it, so errors are logged."""
+        if not self.is_on:
+            return
+        try:
+            await self.sleep()
+        except InvalidAuth:
+            self.config_entry.async_start_reauth(self.hass)
+        except FireTVError as err:
+            LOGGER.warning("The sleep timer couldn't put %s to sleep: %s", self.client.host, err)
 
     def _app_names(self) -> dict[str, str]:
         hidden = set(self.config_entry.options.get(CONF_HIDDEN_APPS, []))

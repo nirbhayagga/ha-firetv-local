@@ -81,11 +81,17 @@
     "select": {
       "home_app": {
         "name": "Home button"
+      },
+      "sleep_timer": {
+        "name": "Sleep timer"
       }
     },
     "sensor": {
       "last_boot": {
         "name": "Last boot"
+      },
+      "sleep_timer_ends": {
+        "name": "Sleep timer ends"
       }
     },
     "switch": {
@@ -137,6 +143,20 @@
           "description": "Press the keyboard's Next/Go key afterwards, e.g. to search."
         }
       }
+    },
+    "set_sleep_timer": {
+      "name": "Set sleep timer",
+      "description": "Puts the Fire TV to sleep after a while. Replaces a timer that's running; turning the Fire TV off from Home Assistant clears it.",
+      "fields": {
+        "duration": {
+          "name": "Duration",
+          "description": "How long until it sleeps, from 1 minute to 24 hours."
+        }
+      }
+    },
+    "clear_sleep_timer": {
+      "name": "Clear sleep timer",
+      "description": "Cancels the sleep timer."
     }
   }
 }

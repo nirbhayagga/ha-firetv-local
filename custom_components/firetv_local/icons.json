@@ -13,11 +13,17 @@
     "select": {
       "home_app": {
         "default": "mdi:home"
+      },
+      "sleep_timer": {
+        "default": "mdi:timer-outline"
       }
     },
     "sensor": {
       "last_boot": {
         "default": "mdi:restart"
+      },
+      "sleep_timer_ends": {
+        "default": "mdi:power-sleep"
       }
     },
     "switch": {
@@ -32,6 +38,12 @@
   "services": {
     "send_text": {
       "service": "mdi:keyboard"
+    },
+    "set_sleep_timer": {
+      "service": "mdi:timer-plus-outline"
+    },
+    "clear_sleep_timer": {
+      "service": "mdi:timer-off-outline"
     }
   }
 }

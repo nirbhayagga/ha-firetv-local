@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -16,9 +17,18 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+import homeassistant.helpers.config_validation as cv
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, async_get_current_platform
+import voluptuous as vol
 
-from .const import DOMAIN
+from .const import (
+    ATTR_DURATION,
+    DOMAIN,
+    SERVICE_CLEAR_SLEEP_TIMER,
+    SERVICE_SET_SLEEP_TIMER,
+    SLEEP_TIMER_MAX,
+    SLEEP_TIMER_MIN,
+)
 from .coordinator import FireTVConfigEntry, FireTVCoordinator
 from .entity import FireTVEntity
 
@@ -33,6 +43,17 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     async_add_entities([FireTVMediaPlayer(entry.runtime_data.tv)])
+    platform = async_get_current_platform()
+    platform.async_register_entity_service(
+        SERVICE_SET_SLEEP_TIMER,
+        {
+            vol.Required(ATTR_DURATION): vol.All(
+                cv.time_period, vol.Range(min=SLEEP_TIMER_MIN, max=SLEEP_TIMER_MAX)
+            )
+        },
+        "async_set_sleep_timer",
+    )
+    platform.async_register_entity_service(SERVICE_CLEAR_SLEEP_TIMER, None, "async_clear_sleep_timer")
 
 
 class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
@@ -137,3 +158,10 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
             children=apps,
             children_media_class=MediaClass.APP,
         )
+
+    async def async_set_sleep_timer(self, duration: timedelta) -> None:
+        """Puts the TV to sleep after duration; replaces a timer that's running."""
+        self.coordinator.sleep_timer.start(duration)
+
+    async def async_clear_sleep_timer(self) -> None:
+        self.coordinator.sleep_timer.clear()

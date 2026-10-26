@@ -28,3 +28,14 @@ WATCHDOG_DEVICE = "{host}:5555"  # how the watchdog names a TV
 SERVICE_SEND_TEXT = "send_text"
 ATTR_TEXT = "text"
 ATTR_ENTER = "enter"
+
+SERVICE_SET_SLEEP_TIMER = "set_sleep_timer"
+SERVICE_CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+ATTR_DURATION = "duration"
+# The sleep timer select's lengths, in minutes; the action takes any length from MIN to MAX.
+SLEEP_TIMER_PRESETS = (15, 30, 45, 60, 90, 120)
+SLEEP_TIMER_MIN = timedelta(minutes=1)
+SLEEP_TIMER_MAX = timedelta(hours=24)
+# A timer that ended while Home Assistant was restarting still puts the TV to sleep if it ended this
+# recently; one that ended longer ago is dropped.
+SLEEP_TIMER_GRACE = timedelta(minutes=5)

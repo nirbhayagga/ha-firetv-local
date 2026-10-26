@@ -173,7 +173,7 @@ async def test_without_a_watchdog(
 ) -> None:
     await setup(hass, config_entry)
     assert hass.states.get("media_player.living_room") is not None
-    assert not hass.states.async_entity_ids("select")
+    assert hass.states.async_entity_ids("select") == ["select.living_room_sleep_timer"]  # not the watchdog's
     mock_watchdog.settings.assert_not_awaited()
 
 
