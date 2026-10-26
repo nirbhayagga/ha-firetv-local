@@ -14,6 +14,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_TOKEN
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
@@ -22,6 +23,7 @@ from homeassistant.helpers.selector import (
     TextSelectorConfig,
     TextSelectorType,
 )
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 import voluptuous as vol
 
 from .api import CannotConnect, FireTVClient, FireTVError, InvalidAuth, InvalidPin, PinScreenDisabled
@@ -38,6 +40,7 @@ from .const import (
     WATCHDOG_DEVICE,
 )
 from .coordinator import FireTVConfigEntry, parse_extra_apps
+from .lan import async_get_mac
 from .watchdog import (
     WatchdogCannotConnect,
     WatchdogClient,
@@ -87,6 +90,10 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
             self._async_abort_entries_match({CONF_HOST: host})
             self._name = user_input.get(CONF_NAME) or DEFAULT_NAME
             if (error := await self._show_pin(host)) is None:
+                # The MAC address identifies the TV when its address changes, and wakes it from deep sleep
+                if mac := await async_get_mac(self.hass, host):
+                    await self.async_set_unique_id(mac)
+                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
                 return await self.async_step_pin()
             errors["base"] = error
         schema = vol.Schema(
@@ -94,6 +101,35 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
         )
         return self.async_show_form(
             step_id="user", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+        )
+
+    async def async_step_dhcp(self, discovery_info: DhcpServiceInfo) -> ConfigFlowResult:
+        """A device named amazon-… joined the network, or a known Fire TV got a new address."""
+        host = discovery_info.ip
+        await self.async_set_unique_id(format_mac(discovery_info.macaddress))
+        self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        self._async_abort_entries_match({CONF_HOST: host})
+        # Echo speakers are named amazon-… too; only a Fire TV answers for its remote app on DIAL.
+        if not await FireTVClient(async_get_clientsession(self.hass), host).is_awake():
+            return self.async_abort(reason="not_firetv")
+        self._host = host
+        self.context["title_placeholders"] = {"host": host}
+        return await self.async_step_discovery_confirm()
+
+    async def async_step_discovery_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            self._name = user_input.get(CONF_NAME) or DEFAULT_NAME
+            if (error := await self._show_pin(self._host)) is None:
+                return await self.async_step_pin()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="discovery_confirm",
+            data_schema=vol.Schema({vol.Optional(CONF_NAME, default=DEFAULT_NAME): str}),
+            errors=errors,
+            description_placeholders={"host": self._host},
         )
 
     async def async_step_pin(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

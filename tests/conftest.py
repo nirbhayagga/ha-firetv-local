@@ -1,6 +1,7 @@
 """Fixtures for Fire TV Local tests."""
 
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from homeassistant.const import CONF_HOST, CONF_TOKEN
@@ -11,11 +12,22 @@ from custom_components.firetv_local.api import App
 from custom_components.firetv_local.const import DOMAIN
 
 HOST = "192.168.1.50"
+MAC = "98:28:a6:c6:51:dd"
+ARP_HEADER = "IP address       HW type     Flags       HW address            Mask     Device\n"
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Lets Home Assistant load the integration from custom_components."""
+
+
+@pytest.fixture(autouse=True)
+def arp_cache(tmp_path: Path) -> Generator[Path]:
+    """The host's ARP cache, empty unless a test adds the TV."""
+    path = tmp_path / "arp"
+    path.write_text(ARP_HEADER)
+    with patch("custom_components.firetv_local.lan.ARP_CACHE", str(path)):
+        yield path
 
 
 @pytest.fixture

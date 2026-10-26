@@ -25,6 +25,8 @@ LIVE_STATE_MAX_AGE = timedelta(seconds=60)
 # and when it's from at least this long after Home Assistant turned the TV on or off, as the screen
 # takes a moment to change.
 LIVE_STATE_SETTLE = timedelta(seconds=5)
+# How long a Fire TV takes to answer on the network after a Wake-on-LAN packet (about 5 seconds).
+WAKE_ON_LAN_TIMEOUT = timedelta(seconds=30)
 # The watchdog reads the choices and the app list (the TV's apps, its HDMI inputs) over ADB, so they're
 # asked for rarely, and again sooner when the TV couldn't be read.
 CHOICES_REFRESH = timedelta(minutes=15)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable
 import contextlib
 from dataclasses import dataclass, replace
@@ -27,8 +28,10 @@ from .const import (
     LIVE_STATE_SETTLE,
     LOGGER,
     SCAN_INTERVAL,
+    WAKE_ON_LAN_TIMEOUT,
     WATCHDOG_INTERVAL,
 )
+from .lan import async_send_magic_packet
 from .sleep_timer import SleepTimer
 from .watchdog import WatchdogClient, WatchdogError
 
@@ -188,11 +191,38 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         self.sleep_timer.clear()
         self.async_update_listeners()
 
+    @property
+    def mac(self) -> str | None:
+        """The TV's MAC address, the entry's unique ID; None if Home Assistant couldn't read it."""
+        return self.config_entry.unique_id
+
     async def wake(self) -> None:
-        await self.client.wake()
+        """Turns the TV on. From deep sleep, when it's off the network, that takes a Wake-on-LAN
+        packet, so the MAC address has to be known."""
+        woken = False
+        if self.mac and self.data is not None and not self.data.reachable:
+            await self._wake_on_lan()
+            woken = True
+        try:
+            await self.client.wake()
+        except CannotConnect:
+            if not self.mac or woken:
+                raise
+            await self._wake_on_lan()
+            await self.client.wake()
         self.assumed_on = True
         self._commanded_at = time.time()
         self.async_update_listeners()
+
+    async def _wake_on_lan(self) -> None:
+        """Sends the packet and waits until the TV answers, or for WAKE_ON_LAN_TIMEOUT."""
+        assert self.mac is not None
+        await async_send_magic_packet(self.hass, self.mac, self.client.host)
+        deadline = time.monotonic() + WAKE_ON_LAN_TIMEOUT.total_seconds()
+        while time.monotonic() < deadline:
+            if await self.client.is_awake():
+                return
+            await asyncio.sleep(1)
 
     async def launch(self, target: str) -> None:
         """Opens a package through the remote API, or a <package>/<activity> from the watchdog's list

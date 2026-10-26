@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "Fire TV ({host})",
     "step": {
       "user": {
         "description": "Turn the Fire TV on. It will show a PIN to pair with. No Amazon account is needed.",
@@ -9,6 +10,15 @@
         },
         "data_description": {
           "host": "IP address of the Fire TV. Give it a fixed address in your router so it doesn't change.",
+          "name": "Name for the device in Home Assistant."
+        }
+      },
+      "discovery_confirm": {
+        "description": "Pair with the Fire TV at {host}? It will show a PIN to pair with. No Amazon account is needed.",
+        "data": {
+          "name": "Name"
+        },
+        "data_description": {
           "name": "Name for the device in Home Assistant."
         }
       },
@@ -39,7 +49,9 @@
     "abort": {
       "already_configured": "This Fire TV is already set up.",
       "reauth_successful": "Paired again.",
-      "reconfigure_successful": "Address changed."
+      "reconfigure_successful": "Address changed.",
+      "already_in_progress": "This Fire TV is already being set up.",
+      "not_firetv": "This device isn't a Fire TV."
     }
   },
   "options": {

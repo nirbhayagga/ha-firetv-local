@@ -1,18 +1,22 @@
 """Tests for pairing, reauth, reconfigure and options."""
 
+from pathlib import Path
 from unittest.mock import AsyncMock
 
-from homeassistant.config_entries import SOURCE_USER
+from homeassistant.config_entries import SOURCE_DHCP, SOURCE_USER
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.firetv_local.api import CannotConnect, InvalidAuth, InvalidPin, PinScreenDisabled
 from custom_components.firetv_local.const import CONF_EXTRA_APPS, CONF_HIDDEN_APPS, CONF_PIN, DOMAIN
 
-from .conftest import HOST
+from .conftest import HOST, MAC
+
+DHCP = DhcpServiceInfo(ip=HOST, hostname="amazon-46b3cb78d", macaddress=MAC.replace(":", ""))
 
 
 async def _start(hass: HomeAssistant) -> dict:
@@ -34,6 +38,56 @@ async def test_pairs_with_the_pin(hass: HomeAssistant, mock_client: AsyncMock) -
     assert result["title"] == "Living Room"
     assert result["data"] == {CONF_HOST: HOST, CONF_TOKEN: "new-token"}
     mock_client.verify_pin.assert_awaited_once_with("1234")
+
+
+def add_to_arp(arp_cache: Path) -> None:
+    with arp_cache.open("a") as f:
+        f.write(f"{HOST}     0x1         0x2         {MAC.upper()}     *        eth0\n")
+
+
+async def test_reads_the_mac_address(hass: HomeAssistant, mock_client: AsyncMock, arp_cache: Path) -> None:
+    add_to_arp(arp_cache)
+    result = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_PIN: "1234"})
+    assert result["result"].unique_id == MAC
+
+
+async def test_same_tv_at_a_new_address(hass: HomeAssistant, mock_client: AsyncMock, arp_cache: Path) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "192.168.1.9", CONF_TOKEN: "t"}, unique_id=MAC)
+    entry.add_to_hass(hass)
+    add_to_arp(arp_cache)
+    result = await _start(hass)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST
+
+
+async def test_dhcp_discovery(hass: HomeAssistant, mock_client: AsyncMock) -> None:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP)
+    assert result["step_id"] == "discovery_confirm"
+    assert result["description_placeholders"] == {"host": HOST}
+
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_NAME: "Living Room"})
+    assert result["step_id"] == "pin"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_PIN: "1234"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Living Room"
+    assert result["result"].unique_id == MAC
+
+
+async def test_dhcp_updates_the_address(hass: HomeAssistant, mock_client: AsyncMock) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "192.168.1.9", CONF_TOKEN: "t"}, unique_id=MAC)
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP)
+    assert result["reason"] == "already_configured"
+    assert entry.data[CONF_HOST] == HOST
+
+
+async def test_dhcp_skips_other_amazon_devices(hass: HomeAssistant, mock_client: AsyncMock) -> None:
+    mock_client.is_awake.return_value = False  # e.g. an Echo
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_DHCP}, data=DHCP)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "not_firetv"
 
 
 async def test_wrong_pin_can_be_retried(hass: HomeAssistant, mock_client: AsyncMock) -> None:

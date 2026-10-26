@@ -1,0 +1,106 @@
+"""Tests for the MAC address and Wake-on-LAN."""
+
+from pathlib import Path
+from unittest.mock import AsyncMock, call, patch
+
+from homeassistant.const import CONF_HOST, CONF_TOKEN
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.firetv_local.api import CannotConnect
+from custom_components.firetv_local.const import DOMAIN
+from custom_components.firetv_local.lan import _send, async_get_mac, magic_packet
+
+from .conftest import HOST, MAC
+
+MP = "media_player.living_room"
+
+
+@pytest.fixture
+def mac_entry() -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN, title="Living Room", data={CONF_HOST: HOST, CONF_TOKEN: "token"}, unique_id=MAC
+    )
+
+
+@pytest.fixture
+def send() -> AsyncMock:
+    with patch("custom_components.firetv_local.coordinator.async_send_magic_packet") as send:
+        yield send
+
+
+async def set_up(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_arp_cache(hass: HomeAssistant, arp_cache: Path) -> None:
+    with arp_cache.open("a") as f:
+        f.write("192.168.1.7      0x1         0x0         00:00:00:00:00:00     *        eth0\n")
+        f.write(f"{HOST}     0x1         0x2         {MAC.upper()}     *        eth0\n")
+    assert await async_get_mac(hass, HOST) == MAC
+    assert await async_get_mac(hass, "192.168.1.7") is None  # asked, no answer
+    assert await async_get_mac(hass, "192.168.1.8") is None
+
+
+def test_magic_packet() -> None:
+    packet = magic_packet(MAC)
+    assert packet[:6] == b"\xff" * 6
+    assert packet[6:] == bytes([0x98, 0x28, 0xA6, 0xC6, 0x51, 0xDD]) * 16
+    with patch("custom_components.firetv_local.lan.socket.socket") as sock:
+        _send(MAC, HOST)
+    sent = sock.return_value.__enter__.return_value.sendto
+    assert sent.call_args_list == [call(packet, ("255.255.255.255", 9)), call(packet, (HOST, 9))]
+
+
+async def test_setup_reads_the_mac_address(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    config_entry: MockConfigEntry,
+    arp_cache: Path,
+    device_registry: dr.DeviceRegistry,
+) -> None:
+    with arp_cache.open("a") as f:
+        f.write(f"{HOST}     0x1         0x2         {MAC}     *        eth0\n")
+    await set_up(hass, config_entry)
+    assert config_entry.unique_id == MAC
+    [device] = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert device.connections == {(dr.CONNECTION_NETWORK_MAC, MAC)}
+
+
+async def test_wakes_from_deep_sleep(
+    hass: HomeAssistant, mock_client: AsyncMock, mac_entry: MockConfigEntry, send: AsyncMock
+) -> None:
+    mock_client.is_awake.return_value = False  # off the network
+    await set_up(hass, mac_entry)
+    mock_client.is_awake.side_effect = [False, True]
+    with patch("custom_components.firetv_local.coordinator.asyncio.sleep") as sleep:
+        await hass.services.async_call("media_player", "turn_on", {"entity_id": MP}, blocking=True)
+    send.assert_awaited_once_with(hass, MAC, HOST)
+    sleep.assert_awaited_once_with(1)
+    mock_client.wake.assert_awaited_once()
+
+
+async def test_wakes_when_it_just_went_to_sleep(
+    hass: HomeAssistant, mock_client: AsyncMock, mac_entry: MockConfigEntry, send: AsyncMock
+) -> None:
+    await set_up(hass, mac_entry)  # was on the network at the last poll
+    mock_client.wake.side_effect = [CannotConnect("no route"), None]
+    await hass.services.async_call("media_player", "turn_on", {"entity_id": MP}, blocking=True)
+    send.assert_awaited_once()
+    assert mock_client.wake.await_count == 2
+
+
+async def test_no_wake_on_lan_without_the_mac_address(
+    hass: HomeAssistant, mock_client: AsyncMock, config_entry: MockConfigEntry, send: AsyncMock
+) -> None:
+    mock_client.is_awake.return_value = False
+    await set_up(hass, config_entry)
+    mock_client.wake.side_effect = CannotConnect("no route")
+    with pytest.raises(HomeAssistantError, match="no route"):
+        await hass.services.async_call("media_player", "turn_on", {"entity_id": MP}, blocking=True)
+    send.assert_not_awaited()

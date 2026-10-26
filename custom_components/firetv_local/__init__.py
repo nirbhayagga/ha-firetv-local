@@ -7,8 +7,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import FireTVClient
-from .const import CONF_WATCHDOG_PASSWORD, CONF_WATCHDOG_URL, WATCHDOG_DEVICE
+from .const import CONF_WATCHDOG_PASSWORD, CONF_WATCHDOG_URL, DOMAIN, WATCHDOG_DEVICE
 from .coordinator import FireTVConfigEntry, FireTVCoordinator, FireTVData, WatchdogCoordinator
+from .lan import async_get_mac
 from .sleep_timer import async_remove_store
 from .watchdog import WatchdogClient
 
@@ -30,6 +31,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
     host = entry.data[CONF_HOST]
     tv = FireTVCoordinator(hass, entry, FireTVClient(session, host, entry.data[CONF_TOKEN]))
     await tv.async_config_entry_first_refresh()
+    # Entries made before the MAC address was read, or while it couldn't be, get it once it can.
+    if (
+        entry.unique_id is None
+        and tv.data.reachable
+        and (mac := await async_get_mac(hass, host))
+        and hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, mac) is None
+    ):
+        hass.config_entries.async_update_entry(entry, unique_id=mac)
     # After the first refresh, so a timer that ended during a restart knows whether the TV is on.
     await tv.sleep_timer.async_load()
     entry.async_on_unload(tv.sleep_timer.unload)

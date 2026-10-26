@@ -8,7 +8,7 @@ from typing import Any
 from homeassistant.const import CONF_HOST, EntityCategory
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -34,6 +34,8 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
             manufacturer="Amazon",
             model="Fire TV",
         )
+        if coordinator.mac:
+            self._attr_device_info["connections"] = {(CONNECTION_NETWORK_MAC, coordinator.mac)}
         if coordinator.sw_version:  # left out when unknown, so it doesn't clear one read earlier
             self._attr_device_info["sw_version"] = coordinator.sw_version
         self._host = entry.data[CONF_HOST]
