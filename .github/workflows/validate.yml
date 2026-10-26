@@ -31,8 +31,9 @@ jobs:
           # The newest Home Assistant, and the oldest hacs.json allows (2025.9), whose test package is pinned
           - python: "3.14"
             packages: -r requirements_test.txt
+          # pycares pinned: 2025.9's aiodns 3.5 breaks with pycares 5
           - python: "3.13"
-            packages: pytest-homeassistant-custom-component==0.13.280
+            packages: pytest-homeassistant-custom-component==0.13.280 "pycares<5"
     name: tests (${{ matrix.python }}, ${{ matrix.packages }})
     steps:
       - uses: actions/checkout@v7
