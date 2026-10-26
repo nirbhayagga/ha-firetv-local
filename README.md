@@ -60,6 +60,22 @@ The app list comes from Amazon. It leaves out apps not installed from the Appsto
 - **Hide these apps:** drop apps from the list.
 - **Extra apps:** add apps, one per line as `Name = package`, e.g. `Wholphin = com.github.damontecres.wholphin`.
 
+## With the firetv-reclaim watchdog
+
+[firetv-reclaim](https://github.com/nirbhayagga/firetv-reclaim)'s watchdog runs on a server with ADB access to the TVs. It keeps a chosen launcher on the Home button and lets the remote's buttons open any app or HDMI input. Give the integration its address under **Configure** (e.g. `http://homelab:8080`, plus its `REMOTE_PASSWORD` if set), and the TV gets these settings:
+
+| Entity | What it does |
+|---|---|
+| `select.<name>_home_button` | what Home opens: an app, or Amazon's home screen |
+| `select.<name>_app_button_1` ... `_alexa_button`, `_live_tv_button` | what each remote button opens: an app, an HDMI input, or what it normally does |
+| `switch.<name>_install_<app>` | apps from the catalog the watchdog installs; off uninstalls. Apps not on the TV start out disabled |
+| `switch.<name>_remove_<app>` | preinstalled apps the watchdog uninstalls; off puts them back |
+| `button.<name>_apply_settings_again` | applies everything again now |
+| `binary_sensor.<name>_home_and_buttons` | whether the helper behind the Home and button settings is running |
+| `sensor.<name>_last_boot` | when the TV last booted from scratch |
+
+Changes are saved in the watchdog's `firetv-<ip>.conf` for the TV, the same file its phone page edits, and applied within seconds. The TV has to be in the watchdog's `DEVICES`.
+
 ## Power state
 
 The Fire TV's API can't say whether the screen is on: a sleeping Fire TV stays on the network and keeps answering. So the state is assumed:
