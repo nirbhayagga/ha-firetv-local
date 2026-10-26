@@ -206,6 +206,7 @@ The tested Toshiba stays on the network for 6 minutes after it goes to sleep, th
 - **"The Fire TV's PIN screen app is disabled":** a debloat tool disabled `com.amazon.storm.lightning.tutorial`. Re-enable it: `adb shell pm enable com.amazon.storm.lightning.tutorial`.
 - **Commands time out:** the Fire TV's API server occasionally stops answering until it's restarted. Restart the Fire TV, or with ADB: `adb shell am force-stop com.amazon.tv.turnstile`.
 - **Pairing lost** (e.g. after a factory reset): Home Assistant asks to pair again; follow its notification.
+- **Reporting a problem:** attach the integration's diagnostics (the device page > Download diagnostics). The pairing token, addresses and the watchdog's password are left out.
 
 ## Tested
 
