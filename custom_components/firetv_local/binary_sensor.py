@@ -29,6 +29,9 @@ class HelperSensor(WatchdogEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
-        """Unknown while the TV is asleep, or while another computer holds its ADB connection."""
+        """Unknown while the TV is asleep, or while another computer holds its ADB connection, and
+        when no helper is wanted (nothing is set to open, as in the watchdog's minimal preset)."""
         status = self.coordinator.data.status
-        return status.get("helper") if status and status.get("reachable") else None
+        if not status or not status.get("reachable") or status.get("helper_wanted") is False:
+            return None
+        return status.get("helper")

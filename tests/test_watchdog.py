@@ -1,7 +1,9 @@
 """Tests for the firetv-reclaim watchdog: its client, settings entities and options."""
 
 import asyncio
+import copy
 from datetime import UTC, datetime
+import re
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -11,6 +13,7 @@ from homeassistant.const import ATTR_ASSUMED_STATE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 import pytest
@@ -18,6 +21,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.firetv_local.const import (
+    CHOICES_RETRY,
     CONF_EXTRA_APPS,
     CONF_HIDDEN_APPS,
     CONF_WATCHDOG_PASSWORD,
@@ -67,6 +71,7 @@ async def test_settings_entities(
     assert hass.states.get("binary_sensor.living_room_home_and_buttons").state == "on"
     booted = datetime.fromtimestamp(BOOTED, UTC).isoformat()
     assert hass.states.get("sensor.living_room_last_boot").state == booted
+    assert hass.states.get("sensor.living_room_adb_connection").state == "ok"
 
 
 async def test_changing_settings(
@@ -106,6 +111,10 @@ async def test_changing_settings(
         "button", "press", {"entity_id": "button.living_room_apply_settings_again"}, blocking=True
     )
     mock_watchdog.apply.assert_awaited_once()
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.living_room_update_apps"}, blocking=True
+    )
+    mock_watchdog.update.assert_awaited_once()
 
     mock_watchdog.save.side_effect = WatchdogError("Projectivy opens on Home; choose another Home app first")
     with pytest.raises(HomeAssistantError, match="choose another Home app"):
@@ -263,6 +272,34 @@ async def test_watchdog_down_at_setup(
     assert hass.states.get("select.living_room_home_button").state == "Projectivy"
 
 
+async def test_adb_and_helper_status(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    helper = "binary_sensor.living_room_home_and_buttons"
+    adb = "sensor.living_room_adb_connection"
+    reply = mock_watchdog.settings.return_value
+    await setup(hass, watchdog_entry)
+    for status, states in (
+        ({"adb": "unauthorized", "helper": None}, ("unknown", "unauthorized")),
+        ({"adb": "busy", "helper": None}, ("unknown", "busy")),
+        (
+            {"adb": "ok", "helper": False, "helper_wanted": False},
+            ("unknown", "ok"),
+        ),  # e.g. the minimal preset
+        ({"adb": "ok", "helper": False, "helper_wanted": True}, ("off", "ok")),
+        ({"reachable": False, "adb": None}, ("unknown", "unknown")),
+    ):
+        reply["status"] |= status
+        freezer.tick(WATCHDOG_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert (hass.states.get(helper).state, hass.states.get(adb).state) == states
+
+
 async def test_watchdog_slow_at_setup(
     hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
 ) -> None:
@@ -366,3 +403,213 @@ async def test_client(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) 
     aioclient_mock.post(f"{URL}/launch", json={"note": None})
     await client.launch(HDMI)
     assert aioclient_mock.mock_calls[-1][2] == {"device": "1.2.3.4:5555", "id": HDMI}
+
+
+async def test_a_save_during_a_poll_is_kept(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A poll that began before a save answers with the old values; they don't undo the save."""
+    await setup(hass, watchdog_entry)
+    answer = asyncio.Event()
+    old = copy.deepcopy(REPLY)
+
+    async def slow_settings(choices: bool) -> dict:
+        await answer.wait()
+        return old
+
+    mock_watchdog.settings.side_effect = slow_settings
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    await asyncio.sleep(0)  # the poll is now waiting on the watchdog
+    freezer.tick(1)
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.living_room_home_button", "option": "Wholphin"},
+        blocking=True,
+    )
+    answer.set()
+    await hass.async_block_till_done()
+    assert hass.states.get("select.living_room_home_button").state == "Wholphin"
+
+    # The next poll, begun after the save, is believed
+    mock_watchdog.settings.side_effect = None
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("select.living_room_home_button").state == "Projectivy"
+
+
+async def test_the_last_reading_stays_when_they_stop(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {"screen": "off", "app": None, "playback": "idle"}
+    await setup(hass, watchdog_entry)
+    assert hass.states.get(MEDIA_PLAYER).state == "off"
+
+    # The watchdog stops reading the screen (another computer took the TV's ADB connection)
+    for key in ("screen", "app", "playback"):
+        del reply["status"][key]
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    player = hass.states.get(MEDIA_PLAYER)
+    assert player.state == "off"  # not the guess from before the readings
+    assert player.attributes[ATTR_ASSUMED_STATE] is True
+
+
+async def test_source_names_the_launcher_not_its_hdmi_shortcut(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {"screen": "on", "app": PROJECTIVY.split("/")[0], "playback": "idle"}
+    await setup(hass, watchdog_entry)
+    assert hass.states.get(MEDIA_PLAYER).attributes[ATTR_INPUT_SOURCE] == "Projectivy"
+    assert hass.states.get("remote.living_room").attributes["current_activity"] == "Projectivy"
+
+
+async def test_nothing_is_sent_for_what_the_tv_already_does(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {"screen": "on", "app": "com.disney.disneyplus", "playback": "playing"}
+    await setup(hass, watchdog_entry)
+    # play is a toggle on the TV, so while it's playing it would pause
+    await hass.services.async_call("media_player", "media_play", {"entity_id": MEDIA_PLAYER}, blocking=True)
+    mock_client.press.assert_not_awaited()
+    await hass.services.async_call("media_player", "media_pause", {"entity_id": MEDIA_PLAYER}, blocking=True)
+    mock_client.press.assert_awaited_once_with("pause")
+
+    reply["status"] |= {"screen": "off", "checked": NOW + 15}
+    freezer.tick(WATCHDOG_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(MEDIA_PLAYER).state == "off"
+    mock_client.press.reset_mock()
+    await hass.services.async_call("media_player", "turn_off", {"entity_id": MEDIA_PLAYER}, blocking=True)
+    mock_client.press.assert_not_awaited()
+
+
+async def test_a_timer_that_ended_during_a_restart_asks_the_watchdog(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    hass_storage: dict,
+) -> None:
+    """The TV was off already, as the watchdog sees once it answers, so the timer doesn't press sleep."""
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {"screen": "off", "app": None, "playback": "idle"}
+    key = f"{DOMAIN}.sleep_timer.{watchdog_entry.entry_id}"
+    ends = datetime.fromtimestamp(NOW - 60, UTC)
+    hass_storage[key] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": key,
+        "data": {"ends": ends.isoformat(), "duration": 1800.0},
+    }
+    answer = asyncio.Event()
+
+    async def slow_settings(choices: bool) -> dict:
+        await answer.wait()
+        return reply
+
+    mock_watchdog.settings.side_effect = slow_settings
+    watchdog_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(watchdog_entry.entry_id)
+    mock_client.press.assert_not_awaited()  # still waiting for the watchdog
+    answer.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_client.press.assert_not_awaited()
+    assert hass.states.get("select.living_room_sleep_timer").state == "off"
+
+
+async def test_install_switches_wait_for_the_tv_to_be_read(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Whether an app's switch starts out enabled depends on its being on the TV, so while the TV
+    can't be read (asleep), only the apps the watchdog installs get switches."""
+    reply = mock_watchdog.settings.return_value
+    reply["choices"]["device"] = False
+    for field in ("apps", "remove"):
+        for app in reply["choices"][field]:
+            app["installed"] = None
+    await setup(hass, watchdog_entry)
+    assert hass.states.get("switch.living_room_install_projectivy").state == "on"
+    assert entity_registry.async_get("switch.living_room_install_kodi") is None
+    assert hass.states.get("switch.living_room_remove_youtube").state == "off"
+
+    reply["choices"] = copy.deepcopy(REPLY["choices"])  # the TV woke up: Kodi isn't on it
+    freezer.tick(CHOICES_RETRY)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    kodi = entity_registry.async_get("switch.living_room_install_kodi")
+    assert kodi.disabled_by is er.RegistryEntryDisabler.INTEGRATION
+
+
+async def test_errors_name_their_cause(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
+) -> None:
+    await setup(hass, watchdog_entry)
+    for error, text in (
+        (WatchdogCannotConnect("Connection refused"), "Can't reach the watchdog: Connection refused"),
+        (WatchdogInvalidAuth("wrong password"), "Wrong watchdog password"),
+        (WatchdogUnknownDevice(f"{HOST}:5555"), f"doesn't look after this TV ({HOST}:5555)"),
+        (WatchdogError("no such app"), "refused the change: no such app"),
+    ):
+        mock_watchdog.save.side_effect = error
+        with pytest.raises(HomeAssistantError, match=re.escape(text)):
+            await hass.services.async_call(
+                "switch", "turn_on", {"entity_id": "switch.living_room_remove_youtube"}, blocking=True
+            )
+
+
+async def test_repair_notices(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    await setup(hass, watchdog_entry)
+    entry_id = watchdog_entry.entry_id
+    for error, key in (
+        (WatchdogUnknownDevice(f"{HOST}:5555"), "watchdog_unknown_device"),
+        (WatchdogInvalidAuth("wrong password"), "watchdog_invalid_auth"),
+        (None, None),
+    ):
+        mock_watchdog.settings.side_effect = error
+        freezer.tick(WATCHDOG_INTERVAL)
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        issues = {issue.issue_id for issue in issue_registry.issues.values()}
+        assert issues == ({f"{key}_{entry_id}"} if key else set())
+    assert hass.states.get("select.living_room_home_button").state == "Projectivy"

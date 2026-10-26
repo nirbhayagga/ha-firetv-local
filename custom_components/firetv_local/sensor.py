@@ -1,4 +1,5 @@
-"""When the sleep timer ends, and when the TV last booted, as the firetv-reclaim watchdog saw it."""
+"""When the sleep timer ends, and from the firetv-reclaim watchdog, when the TV last booted and whether it
+can reach the TV over ADB."""
 
 from __future__ import annotations
 
@@ -19,7 +20,32 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     async_add_entities([SleepTimerEndsSensor(entry.runtime_data.tv)])
-    setup_watchdog_platform(entry, async_add_entities, lambda watchdog: [LastBootSensor(watchdog)])
+
+    def make(watchdog: WatchdogCoordinator) -> list[WatchdogEntity]:
+        entities: list[WatchdogEntity] = [LastBootSensor(watchdog)]
+        if "adb" in (watchdog.data.status or {}):  # an older watchdog doesn't say
+            entities.append(AdbSensor(watchdog))
+        return entities
+
+    setup_watchdog_platform(entry, async_add_entities, make)
+
+
+class AdbSensor(WatchdogEntity, SensorEntity):
+    """Whether the watchdog can reach the TV over ADB: ok, or why not. Unknown while the TV is
+    asleep."""
+
+    _attr_translation_key = "adb"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["ok", "unauthorized", "busy"]
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: WatchdogCoordinator) -> None:
+        super().__init__(coordinator, "adb")
+
+    @property
+    def native_value(self) -> str | None:
+        adb = (self.coordinator.data.status or {}).get("adb")
+        return adb if adb in self._attr_options else None
 
 
 class LastBootSensor(WatchdogEntity, SensorEntity):

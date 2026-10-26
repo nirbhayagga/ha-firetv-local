@@ -80,6 +80,9 @@
     "button": {
       "apply": {
         "name": "Apply settings again"
+      },
+      "update_apps": {
+        "name": "Update apps"
       }
     },
     "number": {
@@ -116,6 +119,14 @@
       },
       "sleep_timer_ends": {
         "name": "Sleep timer ends"
+      },
+      "adb": {
+        "name": "ADB connection",
+        "state": {
+          "ok": "Connected",
+          "unauthorized": "Waiting for Allow USB debugging on the TV",
+          "busy": "Held by another computer"
+        }
       }
     },
     "switch": {

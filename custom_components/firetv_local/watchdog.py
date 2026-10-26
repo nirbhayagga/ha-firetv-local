@@ -89,6 +89,10 @@ class WatchdogClient:
         """Makes the watchdog apply all settings again now."""
         await self._post("/settings/apply")
 
+    async def update(self) -> None:
+        """Makes the watchdog install newer releases of the apps it keeps installed."""
+        await self._post("/settings/update")
+
     async def apps(self) -> list[dict[str, str]]:
         """The TV's launchable apps, read over ADB, so sideloaded apps and launchers' HDMI shortcuts
         are there too: [{"id": "<package>/<activity>", "name": ..., "icon": URL or ""}]."""

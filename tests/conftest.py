@@ -26,7 +26,14 @@ REPLY = {
         "apps": ["projectivy", "wholphin"],
         "remove": ["netflix"],
     },
-    "status": {"reachable": True, "helper": True, "booted": BOOTED, "checked": BOOTED + 3600},
+    "status": {
+        "reachable": True,
+        "helper": True,
+        "helper_wanted": True,
+        "adb": "ok",
+        "booted": BOOTED,
+        "checked": BOOTED + 3600,
+    },
     "choices": {
         "device": True,
         "targets": [

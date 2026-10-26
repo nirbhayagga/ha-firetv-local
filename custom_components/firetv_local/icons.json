@@ -8,6 +8,9 @@
     "button": {
       "apply": {
         "default": "mdi:sync"
+      },
+      "update_apps": {
+        "default": "mdi:update"
       }
     },
     "number": {
@@ -35,6 +38,9 @@
       },
       "sleep_timer_ends": {
         "default": "mdi:power-sleep"
+      },
+      "adb": {
+        "default": "mdi:usb-port"
       }
     },
     "switch": {

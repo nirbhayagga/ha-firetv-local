@@ -127,7 +127,8 @@ def setup_watchdog_platform(
             return
         # Only when what decides the entities (the choices, the settings' fields) has changed, not
         # on every poll.
-        current = (watchdog.data.choices, frozenset(watchdog.data.settings))
+        data = watchdog.data
+        current = (data.choices, frozenset(data.settings), frozenset(data.status or ()))
         if current == seen:
             return
         seen = current

@@ -323,7 +323,8 @@ class WatchdogState:
 
     # home_app, buttons {key: target}, apps [names], remove [names], screensaver_start_min, screensaver_run_sec
     settings: dict[str, Any]
-    # reachable, helper, booted, checked, and while asked, screen, app, playback; None before its first check
+    # reachable, helper, helper_wanted, adb, booted, checked, and while asked, screen, app, playback;
+    # None before its first check
     status: dict[str, Any] | None
     choices: dict[str, Any]  # targets, buttons, apps, remove
     apps: list[dict[str, str]]  # the TV's launchable apps: id (<package>/<activity>), name, icon
@@ -413,6 +414,10 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
     async def apply(self) -> None:
         """Makes the watchdog apply all the settings again now."""
         await self._run(self.client.apply())
+
+    async def update(self) -> None:
+        """Makes the watchdog install newer releases of the apps it installed."""
+        await self._run(self.client.update())
 
     async def launch(self, app: str) -> None:
         await self._run(self.client.launch(app))
