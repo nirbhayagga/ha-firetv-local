@@ -284,6 +284,33 @@ async def test_live_state(
     assert hass.states.get(MEDIA_PLAYER).state == "on"
 
 
+async def test_screensaver_timing(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
+) -> None:
+    settings = mock_watchdog.settings.return_value["settings"]
+    settings |= {"apps": ["aerialviews"], "screensaver_start_min": 5, "screensaver_run_sec": 60}
+    await setup(hass, watchdog_entry)
+    assert hass.states.get("number.living_room_screensaver_delay").state == "5"
+    run = hass.states.get("number.living_room_screensaver_run_time")
+    assert run.state == "60"
+    assert run.attributes["unit_of_measurement"] == "s"
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": run.entity_id, "value": 120}, blocking=True
+    )
+    mock_watchdog.save.assert_awaited_once_with(screensaver_run_sec=120)
+    assert hass.states.get(run.entity_id).state == "120"
+
+
+async def test_screensaver_timing_needs_aerial_views(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
+) -> None:
+    settings = mock_watchdog.settings.return_value["settings"]
+    settings |= {"screensaver_start_min": 5, "screensaver_run_sec": 60}
+    await setup(hass, watchdog_entry)
+    assert hass.states.get("number.living_room_screensaver_delay").state == "unavailable"
+
+
 async def test_without_a_watchdog(
     hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, config_entry: MockConfigEntry
 ) -> None:

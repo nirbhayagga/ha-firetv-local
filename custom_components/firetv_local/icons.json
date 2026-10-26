@@ -10,6 +10,14 @@
         "default": "mdi:sync"
       }
     },
+    "number": {
+      "screensaver_start_min": {
+        "default": "mdi:timer-sand"
+      },
+      "screensaver_run_sec": {
+        "default": "mdi:power-sleep"
+      }
+    },
     "select": {
       "home_app": {
         "default": "mdi:home"

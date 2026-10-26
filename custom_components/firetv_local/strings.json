@@ -78,6 +78,14 @@
         "name": "Apply settings again"
       }
     },
+    "number": {
+      "screensaver_start_min": {
+        "name": "Screensaver delay"
+      },
+      "screensaver_run_sec": {
+        "name": "Screensaver run time"
+      }
+    },
     "select": {
       "home_app": {
         "name": "Home button"
