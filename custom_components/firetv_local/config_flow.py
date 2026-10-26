@@ -180,7 +180,8 @@ class FireTVOptionsFlow(OptionsFlowWithReload):
         coordinator = self.config_entry.runtime_data.tv
         options = self.config_entry.options
         known = [SelectOptionDict(value=a.package, label=a.name) for a in coordinator.amazon_apps]
-        known_packages = {a.package for a in coordinator.amazon_apps}
+        known += [SelectOptionDict(value=a["id"], label=a["name"]) for a in coordinator.extra_watchdog_apps()]
+        known_packages = {o["value"] for o in known}
         known += [  # hidden apps the list no longer has stay selectable
             SelectOptionDict(value=p, label=p)
             for p in options.get(CONF_HIDDEN_APPS, [])

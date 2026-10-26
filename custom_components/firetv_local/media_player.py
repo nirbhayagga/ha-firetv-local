@@ -56,8 +56,13 @@ async def async_setup_entry(
     platform.async_register_entity_service(SERVICE_CLEAR_SLEEP_TIMER, None, "async_clear_sleep_timer")
 
 
+# The watchdog's playback reading as a state; a screensaver counts as idle, as Roku's integration has it.
+PLAYBACK_STATES = {"playing": MediaPlayerState.PLAYING, "paused": MediaPlayerState.PAUSED}
+
+
 class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
-    """The Fire TV as a media player. It can't report what's playing, only send commands."""
+    """The Fire TV as a media player. Without the watchdog it can't report what's on, only send
+    commands; with it, the state, app and playback come from the watchdog's last reading."""
 
     _attr_name = None
     _attr_device_class = MediaPlayerDeviceClass.TV
@@ -84,7 +89,26 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
 
     @property
     def state(self) -> MediaPlayerState:
-        return MediaPlayerState.ON if self.coordinator.is_on else MediaPlayerState.OFF
+        if not self.coordinator.is_on:
+            return MediaPlayerState.OFF
+        if (live := self.coordinator.live_state()) is None:
+            return MediaPlayerState.ON
+        if live["screen"] == "screensaver":
+            return MediaPlayerState.IDLE
+        return PLAYBACK_STATES.get(live.get("playback"), MediaPlayerState.ON)
+
+    @property
+    def app_id(self) -> str | None:
+        live = self.coordinator.live_state()
+        return live.get("app") if live and self.coordinator.is_on else None
+
+    @property
+    def app_name(self) -> str | None:
+        return self.coordinator.app_name(self.app_id)
+
+    @property
+    def source(self) -> str | None:
+        return self.app_name
 
     @property
     def source_list(self) -> list[str]:
@@ -117,7 +141,7 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
         await self._call(self.coordinator.client.press("pause"))
 
     async def async_select_source(self, source: str) -> None:
-        await self._call(self.coordinator.client.launch(self._package(source)))
+        await self._call(self.coordinator.launch(self._package(source)))
 
     async def async_play_media(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
         """Opens an app by name or package; media type app, as the Android TV Remote integration has it."""
@@ -127,7 +151,7 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
                 translation_key="unsupported_media_type",
                 translation_placeholders={"media_type": str(media_type)},
             )
-        await self._call(self.coordinator.client.launch(self._package(media_id)))
+        await self._call(self.coordinator.launch(self._package(media_id)))
 
     async def async_browse_media(
         self, media_content_type: MediaType | str | None = None, media_content_id: str | None = None

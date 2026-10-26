@@ -7,11 +7,13 @@ from unittest.mock import AsyncMock, patch
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import CONF_HOST, CONF_TOKEN
+from homeassistant.components.media_player import ATTR_APP_ID, ATTR_APP_NAME, ATTR_INPUT_SOURCE
+from homeassistant.const import ATTR_ASSUMED_STATE, CONF_HOST, CONF_TOKEN
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
@@ -66,6 +68,25 @@ REPLY = {
 }
 
 
+HDMI = "com.spocky.projengmenu/com.spocky.projengmenu.ui.HDMI1Activity"
+APPS = [
+    # Disney+ is in Amazon's list too, which names it
+    {
+        "id": "com.disney.disneyplus/com.bamtechmedia.dominguez.main.MainActivity",
+        "name": "Disney+",
+        "icon": "",
+    },
+    {"id": HDMI, "name": "HDMI 1", "icon": ""},
+    {
+        "id": "com.spocky.projengmenu/com.spocky.projengmenu.ui.home.MainActivity",
+        "name": "Projectivy",
+        "icon": "",
+    },
+]
+NOW = BOOTED + 3600  # when REPLY's status was read
+MEDIA_PLAYER = "media_player.living_room"
+
+
 @pytest.fixture
 def watchdog_cls() -> Generator[AsyncMock]:
     with (
@@ -80,6 +101,7 @@ def mock_watchdog(watchdog_cls: AsyncMock) -> AsyncMock:
     client = watchdog_cls.return_value
     client.settings.return_value = copy.deepcopy(REPLY)
     client.save.return_value = {"note": "Saved"}
+    client.apps.return_value = copy.deepcopy(APPS)
     return client
 
 
@@ -166,6 +188,100 @@ async def test_changing_settings(
         await hass.services.async_call(
             "switch", "turn_off", {"entity_id": "switch.living_room_install_projectivy"}, blocking=True
         )
+
+
+async def test_watchdog_apps(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
+) -> None:
+    await setup(hass, watchdog_entry)
+    sources = hass.states.get(MEDIA_PLAYER).attributes["source_list"]
+    assert sources == ["Disney+", "HDMI 1", "Jellyfin", "Projectivy"]
+
+    # Its apps open through the watchdog, Amazon's through the TV's API
+    for source in ("HDMI 1", "Disney+"):
+        await hass.services.async_call(
+            "media_player", "select_source", {"entity_id": MEDIA_PLAYER, "source": source}, blocking=True
+        )
+    mock_watchdog.launch.assert_awaited_once_with(HDMI)
+    mock_client.launch.assert_awaited_once_with("com.disney.disneyplus")
+    await hass.services.async_call(
+        "remote", "turn_on", {"entity_id": "remote.living_room", "activity": "Projectivy"}, blocking=True
+    )
+    mock_watchdog.launch.assert_awaited_with(APPS[2]["id"])
+
+
+@pytest.mark.parametrize(
+    ("hidden", "sources"),
+    [
+        # A launcher's HDMI shortcuts stay when the launcher is hidden
+        ([APPS[2]["id"]], ["Disney+", "HDMI 1", "Jellyfin"]),
+        ([HDMI], ["Disney+", "Jellyfin", "Projectivy"]),
+    ],
+)
+async def test_hiding_watchdog_apps(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    hidden: list[str],
+    sources: list[str],
+) -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Living Room",
+        data=watchdog_entry.data,
+        options={**watchdog_entry.options, CONF_HIDDEN_APPS: hidden},
+    )
+    await setup(hass, entry)
+    assert hass.states.get(MEDIA_PLAYER).attributes["source_list"] == sources
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    options = result["data_schema"].schema[CONF_HIDDEN_APPS].config["options"]
+    assert [o["label"] for o in options] == ["Disney+", "Jellyfin", "HDMI 1", "Projectivy"]
+
+
+async def test_live_state(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {"screen": "on", "app": "com.disney.disneyplus", "playback": "playing"}
+    await setup(hass, watchdog_entry)
+    player = hass.states.get(MEDIA_PLAYER)
+    assert player.state == "playing"
+    assert player.attributes[ATTR_APP_ID] == "com.disney.disneyplus"
+    assert player.attributes[ATTR_APP_NAME] == player.attributes[ATTR_INPUT_SOURCE] == "Disney+"
+    assert ATTR_ASSUMED_STATE not in player.attributes
+
+    async def reading(**status: object) -> None:
+        freezer.tick(WATCHDOG_INTERVAL)
+        reply["status"] |= {"checked": dt_util.utcnow().timestamp(), **status}
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    await reading(playback="paused")
+    assert hass.states.get(MEDIA_PLAYER).state == "paused"
+    await reading(screen="screensaver", playback="idle")
+    assert hass.states.get(MEDIA_PLAYER).state == "idle"
+    await reading(screen="off", app=None)
+    assert hass.states.get(MEDIA_PLAYER).state == "off"
+    assert hass.states.get("remote.living_room").state == "off"
+
+    # Turned on from Home Assistant: assumed on until the watchdog has looked again
+    await hass.services.async_call("media_player", "turn_on", {"entity_id": MEDIA_PLAYER}, blocking=True)
+    assert hass.states.get(MEDIA_PLAYER).state == "on"
+    assert hass.states.get(MEDIA_PLAYER).attributes[ATTR_ASSUMED_STATE] is True
+
+    # A reading that's too old isn't used
+    reply["status"] |= {"screen": "off"}
+    freezer.tick(120)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get(MEDIA_PLAYER).state == "on"
 
 
 async def test_without_a_watchdog(
@@ -271,3 +387,10 @@ async def test_client(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) 
     aioclient_mock.post(f"{URL}/settings/apply", exc=aiohttp.ClientConnectionError())
     with pytest.raises(WatchdogCannotConnect):
         await client.apply()
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(f"{URL}/apps", json={"apps": [APPS[1], {"id": 5}, "x"]})
+    assert await client.apps() == [APPS[1]]
+    aioclient_mock.post(f"{URL}/launch", json={"note": None})
+    await client.launch(HDMI)
+    assert aioclient_mock.mock_calls[-1][2] == {"device": "1.2.3.4:5555", "id": HDMI}

@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -23,6 +23,8 @@ from .const import (
     CONF_EXTRA_APPS,
     CONF_HIDDEN_APPS,
     DOMAIN,
+    LIVE_STATE_MAX_AGE,
+    LIVE_STATE_SETTLE,
     LOGGER,
     SCAN_INTERVAL,
     WATCHDOG_INTERVAL,
@@ -63,8 +65,9 @@ class FireTVState:
     """What the entities show."""
 
     reachable: bool
-    apps: dict[str, str]  # display name -> package
-    icons: dict[str, str]  # package -> icon URL, for the apps in Amazon's list
+    # display name -> package, or <package>/<activity> for an app only the watchdog lists
+    apps: dict[str, str]
+    icons: dict[str, str]  # package or <package>/<activity> -> icon URL
 
 
 class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
@@ -72,7 +75,8 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 
     The remote API can't tell whether the screen is on (a sleeping Fire TV stays on the network
     and keeps answering), so power is assumed: off after Home Assistant puts it to sleep, on after
-    Home Assistant wakes it or sends a button, and off while it's unreachable.
+    Home Assistant wakes it or sends a button, and off while it's unreachable. With the watchdog,
+    what it last saw over ADB (screen, app, playback) is used instead while it's recent.
     """
 
     config_entry: FireTVConfigEntry
@@ -80,7 +84,9 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
     def __init__(self, hass: HomeAssistant, entry: FireTVConfigEntry, client: FireTVClient) -> None:
         super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL)
         self.client = client
+        self.watchdog: WatchdogCoordinator | None = None  # set when the options have its address
         self.assumed_on = True
+        self._commanded_at = 0.0  # when Home Assistant last turned the TV on or off (time.time())
         self.amazon_apps: list[App] = []
         # None until the list is read; time.monotonic() counts from boot, so 0 isn't long ago.
         self._apps_fetched: float | None = None
@@ -93,7 +99,35 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 
     @property
     def is_on(self) -> bool:
-        return self.data is not None and self.data.reachable and self.assumed_on
+        if self.data is None or not self.data.reachable:
+            return False
+        if (live := self.live_state()) is not None:
+            return live["screen"] != "off"
+        return self.assumed_on
+
+    def live_state(self) -> dict[str, Any] | None:
+        """What the watchdog last saw on the TV: {"screen": "on" | "screensaver" | "off", "app": package
+        or None, "playback": "playing" | "paused" | "idle"}. None without a watchdog, when its reading is
+        older than LIVE_STATE_MAX_AGE or than Home Assistant's last power command, or when it didn't
+        read the screen (another computer had the TV's ADB connection). See LIVE_STATE_SETTLE."""
+        status = self.watchdog.data.status if self.watchdog and self.watchdog.data else None
+        if not status or "screen" not in status:
+            return None
+        checked = status.get("checked") or 0
+        if checked < self._commanded_at + LIVE_STATE_SETTLE.total_seconds():
+            return None
+        if time.time() - checked > LIVE_STATE_MAX_AGE.total_seconds():
+            return None
+        return status
+
+    def app_name(self, package: str | None) -> str | None:
+        """The source name for a package, if it's in the list."""
+        if not package or not self.data:
+            return None
+        for name, target in self.data.apps.items():
+            if target.split("/")[0] == package:
+                return name
+        return None
 
     @property
     def sw_version(self) -> str | None:
@@ -123,8 +157,14 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
                 await self._read_device()
         if not reachable:
             self.assumed_on = True  # it comes back on by itself, e.g. from the remote
-        icons = {a.package: a.icon for a in self.amazon_apps if a.icon}
-        return FireTVState(reachable, self._app_names(), icons)
+        return FireTVState(reachable, self._app_names(), self._icons())
+
+    @callback
+    def watchdog_updated(self) -> None:
+        """Passes a new watchdog reading on to the TV's entities: its app list, and the live state."""
+        if self.data is not None:
+            self.data = replace(self.data, apps=self._app_names(), icons=self._icons())
+        self.async_update_listeners()
 
     async def _read_device(self) -> None:
         """Reads the Fire OS build for the device page, and what the device supports. Neither is
@@ -144,8 +184,23 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         """Puts the TV to sleep, which also clears the sleep timer."""
         await self.client.press("sleep")
         self.assumed_on = False
+        self._commanded_at = time.time()
         self.sleep_timer.clear()
         self.async_update_listeners()
+
+    async def wake(self) -> None:
+        await self.client.wake()
+        self.assumed_on = True
+        self._commanded_at = time.time()
+        self.async_update_listeners()
+
+    async def launch(self, target: str) -> None:
+        """Opens a package through the remote API, or a <package>/<activity> from the watchdog's list
+        (e.g. a sideloaded app or an HDMI input) through the watchdog."""
+        if "/" in target and self.watchdog is not None:
+            await self.watchdog.launch(target)
+        else:
+            await self.client.launch(target.split("/")[0])
 
     async def _sleep_timer_ended(self) -> None:
         """Puts the TV to sleep, unless it's already off. No one's waiting on it, so errors are logged."""
@@ -158,9 +213,30 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         except FireTVError as err:
             LOGGER.warning("The sleep timer couldn't put %s to sleep: %s", self.client.host, err)
 
+    def extra_watchdog_apps(self) -> list[dict[str, str]]:
+        """The watchdog's apps that Amazon's list leaves out: sideloaded apps, and launchers' HDMI
+        shortcuts (which share the launcher's package, so they go by <package>/<activity>)."""
+        if not self.watchdog or not self.watchdog.data:
+            return []
+        listed = {a.package for a in self.amazon_apps}
+        return [
+            app
+            for app in self.watchdog.data.apps
+            if app["name"].startswith("HDMI") or app["id"].split("/")[0] not in listed
+        ]
+
+    def _icons(self) -> dict[str, str]:
+        icons = {a.package: a.icon for a in self.amazon_apps if a.icon}
+        return icons | {a["id"]: a["icon"] for a in self.extra_watchdog_apps() if a.get("icon")}
+
     def _app_names(self) -> dict[str, str]:
+        # Amazon's apps are hidden by package, the watchdog's by package or <package>/<activity>.
         hidden = set(self.config_entry.options.get(CONF_HIDDEN_APPS, []))
         apps = {a.name: a.package for a in self.amazon_apps if a.package not in hidden}
+        for app in self.extra_watchdog_apps():
+            hdmi = app["name"].startswith("HDMI")
+            if app["id"] not in hidden and (hdmi or app["id"].split("/")[0] not in hidden):
+                apps.setdefault(app["name"], app["id"])
         with contextlib.suppress(ValueError):  # the options flow rejects bad lines
             apps.update(parse_extra_apps(self.config_entry.options.get(CONF_EXTRA_APPS, "")))
         return dict(sorted(apps.items(), key=lambda item: item[0].lower()))
@@ -170,9 +246,12 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 class WatchdogState:
     """The TV's settings as the watchdog has them, and what each can be set to."""
 
-    settings: dict[str, Any]  # home_app, buttons {key: target}, apps [names], remove [names]
-    status: dict[str, Any] | None  # reachable, helper, booted, checked; None before its first check
+    # home_app, buttons {key: target}, apps [names], remove [names], screensaver_start_min, screensaver_run_sec
+    settings: dict[str, Any]
+    # reachable, helper, booted, checked, and while asked, screen, app, playback; None before its first check
+    status: dict[str, Any] | None
     choices: dict[str, Any]  # targets, buttons, apps, remove
+    apps: list[dict[str, str]]  # the TV's launchable apps: id (<package>/<activity>), name, icon
 
 
 class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
@@ -186,6 +265,7 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
         )
         self.client = client
         self._choices: dict[str, Any] = {}
+        self._apps: list[dict[str, str]] = []
         self._choices_due = 0.0
 
     async def _async_update_data(self) -> WatchdogState:
@@ -199,9 +279,12 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
             complete = bool(choices.get("device"))  # False: the TV was asleep, so no installed apps
             if complete or not self._choices:
                 self._choices = choices
+            if complete:
+                with contextlib.suppress(WatchdogError):  # an older watchdog, or the TV went to sleep
+                    self._apps = await self.client.apps() or self._apps
             wait = CHOICES_REFRESH if complete else CHOICES_RETRY
             self._choices_due = time.monotonic() + wait.total_seconds()
-        return WatchdogState(data.get("settings") or {}, data.get("status"), self._choices)
+        return WatchdogState(data.get("settings") or {}, data.get("status"), self._choices, self._apps)
 
     async def save(self, **fields: Any) -> None:
         """Changes settings through the watchdog, which applies them within seconds."""
@@ -214,6 +297,9 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
     async def apply(self) -> None:
         """Makes the watchdog apply all the settings again now."""
         await self._run(self.client.apply())
+
+    async def launch(self, app: str) -> None:
+        await self._run(self.client.launch(app))
 
     async def _run[T](self, call: Awaitable[T]) -> T:
         try:

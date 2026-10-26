@@ -76,3 +76,17 @@ class WatchdogClient:
     async def apply(self) -> None:
         """Makes the watchdog apply all settings again now."""
         await self._post("/settings/apply")
+
+    async def apps(self) -> list[dict[str, str]]:
+        """The TV's launchable apps, read over ADB, so sideloaded apps and launchers' HDMI shortcuts
+        are there too: [{"id": "<package>/<activity>", "name": ..., "icon": URL or ""}]."""
+        data = await self._post("/apps")
+        return [
+            app
+            for app in data.get("apps") or []
+            if isinstance(app, dict) and isinstance(app.get("id"), str) and isinstance(app.get("name"), str)
+        ]
+
+    async def launch(self, app: str) -> None:
+        """Opens a package or <package>/<activity> over ADB."""
+        await self._post("/launch", {"id": app})

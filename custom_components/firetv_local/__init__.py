@@ -39,6 +39,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
         )
         watchdog = WatchdogCoordinator(hass, entry, client)
         await watchdog.async_refresh()  # the TV works without it, so a stopped watchdog doesn't block setup
+        tv.watchdog = watchdog
+        tv.watchdog_updated()  # adds its apps to the list
+        entry.async_on_unload(watchdog.async_add_listener(tv.watchdog_updated))
     entry.runtime_data = FireTVData(tv, watchdog)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

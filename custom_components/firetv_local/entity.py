@@ -18,7 +18,8 @@ from .coordinator import FireTVConfigEntry, FireTVCoordinator, WatchdogCoordinat
 
 
 class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
-    """A Fire TV entity; its power state is assumed (see FireTVCoordinator)."""
+    """A Fire TV entity; its power state is assumed unless the watchdog has just read it (see
+    FireTVCoordinator)."""
 
     _attr_has_entity_name = True
     _attr_assumed_state = True
@@ -37,8 +38,12 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
             self._attr_device_info["sw_version"] = coordinator.sw_version
         self._host = entry.data[CONF_HOST]
 
+    @property
+    def assumed_state(self) -> bool:
+        return self._attr_assumed_state and self.coordinator.live_state() is None
+
     def _package(self, app: str) -> str:
-        """The package for an app name, or the value itself if it's a package name."""
+        """The package (or <package>/<activity>) for an app name, or the value itself if it's one."""
         apps = self.coordinator.data.apps if self.coordinator.data else {}
         if app in apps:
             return apps[app]
@@ -78,7 +83,7 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
         await self._call(self.coordinator.sleep(), turns_on=False)
 
     async def _wake(self) -> None:
-        await self._call(self.coordinator.client.wake())
+        await self._call(self.coordinator.wake())
 
 
 class WatchdogEntity(CoordinatorEntity[WatchdogCoordinator]):

@@ -108,7 +108,7 @@ class FireTVRemote(FireTVEntity, RemoteEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._wake()
         if activity := kwargs.get(ATTR_ACTIVITY):
-            await self._call(self.coordinator.client.launch(self._package(activity)))
+            await self._call(self.coordinator.launch(self._package(activity)))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._sleep()
