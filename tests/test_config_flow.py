@@ -78,6 +78,7 @@ async def test_reauth_pairs_again(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_TOKEN] == "new-token"
+    await hass.async_block_till_done()  # the entry reloads with the new token
 
 
 async def test_reconfigure_changes_the_address(
@@ -94,6 +95,7 @@ async def test_reconfigure_changes_the_address(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {CONF_HOST: "192.168.1.61", CONF_TOKEN: "token"}
+    await hass.async_block_till_done()  # the entry reloads with the new address
 
 
 async def test_options_hide_and_add_apps(
