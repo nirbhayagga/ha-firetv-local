@@ -45,18 +45,56 @@
   "options": {
     "step": {
       "init": {
-        "description": "The app list comes from Amazon. It leaves out apps not from the Appstore, and can list uninstalled ones.",
+        "description": "The app list comes from Amazon. It leaves out apps not from the Appstore, and can list uninstalled ones. With the firetv-reclaim watchdog's address, the Home button, the remote's buttons and the apps to install or remove become settings here.",
         "data": {
           "hidden_apps": "Hide these apps",
-          "extra_apps": "Extra apps"
+          "extra_apps": "Extra apps",
+          "watchdog_url": "Watchdog address",
+          "watchdog_password": "Watchdog password"
         },
         "data_description": {
-          "extra_apps": "One per line as Name = package, e.g. Wholphin = com.github.damontecres.wholphin"
+          "extra_apps": "One per line as Name = package, e.g. Wholphin = com.github.damontecres.wholphin",
+          "watchdog_url": "Optional: the firetv-reclaim watchdog's phone page, e.g. http://homelab:8080. Leave empty without it.",
+          "watchdog_password": "Its REMOTE_PASSWORD, if one is set."
         }
       }
     },
     "error": {
-      "invalid_extra_apps": "Each line must be Name = package."
+      "invalid_extra_apps": "Each line must be Name = package.",
+      "watchdog_cannot_connect": "Can't reach the watchdog at that address.",
+      "watchdog_invalid_auth": "Wrong watchdog password.",
+      "watchdog_unknown_device": "The watchdog doesn't look after this TV. Add its IP to the watchdog's DEVICES.",
+      "unknown": "Unexpected error, see the logs."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "home_redirect": {
+        "name": "Home and buttons"
+      }
+    },
+    "button": {
+      "apply": {
+        "name": "Apply settings again"
+      }
+    },
+    "select": {
+      "home_app": {
+        "name": "Home button"
+      }
+    },
+    "sensor": {
+      "last_boot": {
+        "name": "Last boot"
+      }
+    },
+    "switch": {
+      "install_app": {
+        "name": "Install {app}"
+      },
+      "remove_app": {
+        "name": "Remove {app}"
+      }
     }
   },
   "exceptions": {
@@ -77,6 +115,9 @@
     },
     "no_text_box": {
       "message": "No text box is open on the Fire TV."
+    },
+    "watchdog_failed": {
+      "message": "The watchdog refused the change: {error}"
     }
   },
   "services": {

@@ -20,12 +20,31 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     TextSelector,
     TextSelectorConfig,
+    TextSelectorType,
 )
 import voluptuous as vol
 
 from .api import CannotConnect, FireTVClient, FireTVError, InvalidAuth, InvalidPin, PinScreenDisabled
-from .const import CONF_EXTRA_APPS, CONF_HIDDEN_APPS, CONF_PIN, DEFAULT_NAME, DOMAIN, LOGGER, PAIRING_NAME
+from .const import (
+    CONF_EXTRA_APPS,
+    CONF_HIDDEN_APPS,
+    CONF_PIN,
+    CONF_WATCHDOG_PASSWORD,
+    CONF_WATCHDOG_URL,
+    DEFAULT_NAME,
+    DOMAIN,
+    LOGGER,
+    PAIRING_NAME,
+    WATCHDOG_DEVICE,
+)
 from .coordinator import FireTVConfigEntry, parse_extra_apps
+from .watchdog import (
+    WatchdogCannotConnect,
+    WatchdogClient,
+    WatchdogError,
+    WatchdogInvalidAuth,
+    WatchdogUnknownDevice,
+)
 
 PIN_SCHEMA = vol.Schema({vol.Required(CONF_PIN): str})
 
@@ -144,7 +163,7 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class FireTVOptionsFlow(OptionsFlowWithReload):
-    """Hides apps Amazon's list gets wrong and adds sideloaded ones."""
+    """Hides apps Amazon's list gets wrong, adds sideloaded ones, and connects the watchdog."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -153,9 +172,12 @@ class FireTVOptionsFlow(OptionsFlowWithReload):
                 parse_extra_apps(user_input.get(CONF_EXTRA_APPS, ""))
             except ValueError:
                 errors[CONF_EXTRA_APPS] = "invalid_extra_apps"
-            else:
+            if url := user_input.get(CONF_WATCHDOG_URL, "").strip():
+                user_input[CONF_WATCHDOG_URL] = url
+                errors.update(await self._check_watchdog(url, user_input.get(CONF_WATCHDOG_PASSWORD, "")))
+            if not errors:
                 return self.async_create_entry(data=user_input)
-        coordinator = self.config_entry.runtime_data
+        coordinator = self.config_entry.runtime_data.tv
         options = self.config_entry.options
         known = [SelectOptionDict(value=a.package, label=a.name) for a in coordinator.amazon_apps]
         known_packages = {a.package for a in coordinator.amazon_apps}
@@ -172,6 +194,29 @@ class FireTVOptionsFlow(OptionsFlowWithReload):
                 vol.Optional(CONF_EXTRA_APPS, default=options.get(CONF_EXTRA_APPS, "")): TextSelector(
                     TextSelectorConfig(multiline=True)
                 ),
+                vol.Optional(CONF_WATCHDOG_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
+                vol.Optional(CONF_WATCHDOG_PASSWORD): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)
+                ),
             }
         )
+        # Suggested rather than default, so clearing the address turns the watchdog off.
+        schema = self.add_suggested_values_to_schema(schema, user_input or options)
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
+
+    async def _check_watchdog(self, url: str, password: str) -> dict[str, str]:
+        """Asks the watchdog for this TV's settings; returns field errors."""
+        device = WATCHDOG_DEVICE.format(host=self.config_entry.data[CONF_HOST])
+        client = WatchdogClient(async_get_clientsession(self.hass), url, password, device)
+        try:
+            await client.settings(choices=False)
+        except WatchdogInvalidAuth:
+            return {CONF_WATCHDOG_PASSWORD: "watchdog_invalid_auth"}
+        except WatchdogUnknownDevice:
+            return {CONF_WATCHDOG_URL: "watchdog_unknown_device"}
+        except WatchdogCannotConnect:
+            return {CONF_WATCHDOG_URL: "watchdog_cannot_connect"}
+        except WatchdogError:
+            LOGGER.exception("The watchdog at %s refused the settings request", url)
+            return {"base": "unknown"}
+        return {}

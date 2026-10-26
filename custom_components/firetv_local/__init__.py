@@ -7,16 +7,35 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import FireTVClient
-from .coordinator import FireTVConfigEntry, FireTVCoordinator
+from .const import CONF_WATCHDOG_PASSWORD, CONF_WATCHDOG_URL, WATCHDOG_DEVICE
+from .coordinator import FireTVConfigEntry, FireTVCoordinator, FireTVData, WatchdogCoordinator
+from .watchdog import WatchdogClient
 
-PLATFORMS = [Platform.MEDIA_PLAYER, Platform.REMOTE]
+# The watchdog's platforms add nothing unless its address is set in the options.
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.MEDIA_PLAYER,
+    Platform.REMOTE,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bool:
-    client = FireTVClient(async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_TOKEN])
-    coordinator = FireTVCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
-    entry.runtime_data = coordinator
+    session = async_get_clientsession(hass)
+    host = entry.data[CONF_HOST]
+    tv = FireTVCoordinator(hass, entry, FireTVClient(session, host, entry.data[CONF_TOKEN]))
+    await tv.async_config_entry_first_refresh()
+    watchdog = None
+    if url := entry.options.get(CONF_WATCHDOG_URL):
+        client = WatchdogClient(
+            session, url, entry.options.get(CONF_WATCHDOG_PASSWORD, ""), WATCHDOG_DEVICE.format(host=host)
+        )
+        watchdog = WatchdogCoordinator(hass, entry, client)
+        await watchdog.async_refresh()  # the TV works without it, so a stopped watchdog doesn't block setup
+    entry.runtime_data = FireTVData(tv, watchdog)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

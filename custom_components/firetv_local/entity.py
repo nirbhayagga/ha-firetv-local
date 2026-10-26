@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
-from homeassistant.const import CONF_HOST
+from homeassistant.const import CONF_HOST, EntityCategory
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api import CannotConnect, FireTVError, InvalidAuth
 from .const import DOMAIN
-from .coordinator import FireTVCoordinator
+from .coordinator import FireTVConfigEntry, FireTVCoordinator, WatchdogCoordinator
 
 
 class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
@@ -76,3 +79,44 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
 
     async def _wake(self) -> None:
         await self._call(self.coordinator.client.wake())
+
+
+class WatchdogEntity(CoordinatorEntity[WatchdogCoordinator]):
+    """A setting or health reading from the firetv-reclaim watchdog, on the same device as the TV."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: WatchdogCoordinator, key: str) -> None:
+        super().__init__(coordinator)
+        entry = coordinator.config_entry
+        self._attr_unique_id = f"{entry.entry_id}_{key}"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        return self.coordinator.data.settings
+
+
+def setup_watchdog_platform(
+    entry: FireTVConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    make: Callable[[WatchdogCoordinator], list[WatchdogEntity]],
+) -> None:
+    """Adds a platform's watchdog entities, and new ones (e.g. a newly listed app) as they appear."""
+    watchdog = entry.runtime_data.watchdog
+    if watchdog is None:
+        return
+    known: set[str | None] = set()
+
+    @callback
+    def add_new() -> None:
+        if not watchdog.data:
+            return
+        entities = [e for e in make(watchdog) if e.unique_id not in known]
+        known.update(e.unique_id for e in entities)
+        if entities:
+            async_add_entities(entities)
+
+    add_new()
+    entry.async_on_unload(watchdog.async_add_listener(add_new))

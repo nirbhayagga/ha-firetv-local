@@ -20,7 +20,7 @@ PARALLEL_UPDATES = 1
 async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities([FireTVMediaPlayer(entry.runtime_data)])
+    async_add_entities([FireTVMediaPlayer(entry.runtime_data.tv)])
 
 
 class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):

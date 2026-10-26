@@ -1,4 +1,34 @@
 {
+  "entity": {
+    "binary_sensor": {
+      "home_redirect": {
+        "default": "mdi:home-import-outline"
+      }
+    },
+    "button": {
+      "apply": {
+        "default": "mdi:sync"
+      }
+    },
+    "select": {
+      "home_app": {
+        "default": "mdi:home"
+      }
+    },
+    "sensor": {
+      "last_boot": {
+        "default": "mdi:restart"
+      }
+    },
+    "switch": {
+      "install_app": {
+        "default": "mdi:download"
+      },
+      "remove_app": {
+        "default": "mdi:delete-outline"
+      }
+    }
+  },
   "services": {
     "send_text": {
       "service": "mdi:keyboard"

@@ -2,20 +2,42 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import time
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import App, CannotConnect, FireTVClient, FireTVError, InvalidAuth
-from .const import APPS_REFRESH, CONF_EXTRA_APPS, CONF_HIDDEN_APPS, DOMAIN, LOGGER, SCAN_INTERVAL
+from .const import (
+    APPS_REFRESH,
+    CHOICES_REFRESH,
+    CHOICES_RETRY,
+    CONF_EXTRA_APPS,
+    CONF_HIDDEN_APPS,
+    DOMAIN,
+    LOGGER,
+    SCAN_INTERVAL,
+    WATCHDOG_INTERVAL,
+)
+from .watchdog import WatchdogClient, WatchdogError
 
-type FireTVConfigEntry = ConfigEntry[FireTVCoordinator]
+
+@dataclass
+class FireTVData:
+    """The entry's coordinators; watchdog is None unless its address is set in the options."""
+
+    tv: FireTVCoordinator
+    watchdog: WatchdogCoordinator | None
+
+
+type FireTVConfigEntry = ConfigEntry[FireTVData]
 
 PACKAGE = re.compile(r"[A-Za-z][\w]*(\.[A-Za-z_][\w]*)+")
 
@@ -85,3 +107,63 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         with contextlib.suppress(ValueError):  # the options flow rejects bad lines
             apps.update(parse_extra_apps(self.config_entry.options.get(CONF_EXTRA_APPS, "")))
         return dict(sorted(apps.items(), key=lambda item: item[0].lower()))
+
+
+@dataclass(frozen=True)
+class WatchdogState:
+    """The TV's settings as the watchdog has them, and what each can be set to."""
+
+    settings: dict[str, Any]  # home_app, buttons {key: target}, apps [names], remove [names]
+    status: dict[str, Any] | None  # reachable, helper, booted, checked; None before its first check
+    choices: dict[str, Any]  # targets, buttons, apps, remove
+
+
+class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
+    """Polls the firetv-reclaim watchdog for the TV's settings and health."""
+
+    config_entry: FireTVConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: FireTVConfigEntry, client: WatchdogClient) -> None:
+        super().__init__(
+            hass, LOGGER, config_entry=entry, name=f"{DOMAIN} watchdog", update_interval=WATCHDOG_INTERVAL
+        )
+        self.client = client
+        self._choices: dict[str, Any] = {}
+        self._choices_due = 0.0
+
+    async def _async_update_data(self) -> WatchdogState:
+        with_choices = time.monotonic() >= self._choices_due
+        try:
+            data = await self.client.settings(choices=with_choices)
+        except WatchdogError as err:
+            raise UpdateFailed(f"Watchdog: {err}") from err
+        if with_choices:
+            choices = data.get("choices") or {}
+            complete = bool(choices.get("device"))  # False: the TV was asleep, so no installed apps
+            if complete or not self._choices:
+                self._choices = choices
+            wait = CHOICES_REFRESH if complete else CHOICES_RETRY
+            self._choices_due = time.monotonic() + wait.total_seconds()
+        return WatchdogState(data.get("settings") or {}, data.get("status"), self._choices)
+
+    async def save(self, **fields: Any) -> None:
+        """Changes settings through the watchdog, which applies them within seconds."""
+        await self._run(self.client.save(**fields))
+        if "buttons" in fields:  # the watchdog drops buttons set back to stock
+            fields["buttons"] = {key: target for key, target in fields["buttons"].items() if target}
+        # Shown right away, so a second change made before the next poll builds on this one.
+        self.async_set_updated_data(replace(self.data, settings={**self.data.settings, **fields}))
+
+    async def apply(self) -> None:
+        """Makes the watchdog apply all the settings again now."""
+        await self._run(self.client.apply())
+
+    async def _run[T](self, call: Awaitable[T]) -> T:
+        try:
+            return await call
+        except WatchdogError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="watchdog_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err

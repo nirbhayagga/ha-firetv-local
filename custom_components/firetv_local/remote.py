@@ -32,7 +32,7 @@ PARALLEL_UPDATES = 1
 async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
-    async_add_entities([FireTVRemote(entry.runtime_data)])
+    async_add_entities([FireTVRemote(entry.runtime_data.tv)])
     async_get_current_platform().async_register_entity_service(
         SERVICE_SEND_TEXT,
         {vol.Required(ATTR_TEXT): cv.string, vol.Optional(ATTR_ENTER, default=False): cv.boolean},
