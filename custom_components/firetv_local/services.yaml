@@ -1,0 +1,15 @@
+send_text:
+  target:
+    entity:
+      integration: firetv_local
+      domain: remote
+  fields:
+    text:
+      required: true
+      example: "jellyfin"
+      selector:
+        text:
+    enter:
+      default: false
+      selector:
+        boolean:

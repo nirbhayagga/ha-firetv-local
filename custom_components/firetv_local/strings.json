@@ -1,0 +1,98 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Turn the Fire TV on. It will show a PIN to pair with. No Amazon account is needed.",
+        "data": {
+          "host": "Host",
+          "name": "Name"
+        },
+        "data_description": {
+          "host": "IP address of the Fire TV. Give it a fixed address in your router so it doesn't change.",
+          "name": "Name for the device in Home Assistant."
+        }
+      },
+      "pin": {
+        "description": "Enter the PIN the TV at {host} shows.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Pair again",
+        "description": "The Fire TV at {host} no longer accepts the pairing, e.g. after a reset. Turn it on and submit to show a new PIN."
+      },
+      "reconfigure": {
+        "description": "Change the Fire TV's address. The pairing is kept.",
+        "data": {
+          "host": "Host"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Can't reach the Fire TV. Check the address and that it's on.",
+      "invalid_pin": "Wrong PIN. Enter the one on the TV.",
+      "pin_screen_disabled": "The Fire TV's PIN screen app is disabled. Enable it with: adb shell pm enable com.amazon.storm.lightning.tutorial",
+      "not_paired": "The device at this address doesn't accept the pairing. Is it the same Fire TV?",
+      "unknown": "Unexpected error, see the logs."
+    },
+    "abort": {
+      "already_configured": "This Fire TV is already set up.",
+      "reauth_successful": "Paired again.",
+      "reconfigure_successful": "Address changed."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "The app list comes from Amazon. It leaves out apps not from the Appstore, and can list uninstalled ones.",
+        "data": {
+          "hidden_apps": "Hide these apps",
+          "extra_apps": "Extra apps"
+        },
+        "data_description": {
+          "extra_apps": "One per line as Name = package, e.g. Wholphin = com.github.damontecres.wholphin"
+        }
+      }
+    },
+    "error": {
+      "invalid_extra_apps": "Each line must be Name = package."
+    }
+  },
+  "exceptions": {
+    "cannot_connect": {
+      "message": "Can't reach the Fire TV at {host}: {error}"
+    },
+    "invalid_auth": {
+      "message": "The Fire TV no longer accepts the pairing. Pair it again from the notification."
+    },
+    "request_failed": {
+      "message": "The Fire TV refused the request: {error}"
+    },
+    "unknown_app": {
+      "message": "No app named {app}. Use a name from the list or a package name."
+    },
+    "unknown_command": {
+      "message": "Unknown command {command}. Known commands: {commands}"
+    },
+    "no_text_box": {
+      "message": "No text box is open on the Fire TV."
+    }
+  },
+  "services": {
+    "send_text": {
+      "name": "Send text",
+      "description": "Types into the text box open on the Fire TV, replacing what's there.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "Text to type. Any characters work, emoji included."
+        },
+        "enter": {
+          "name": "Press Enter",
+          "description": "Press the keyboard's Next/Go key afterwards, e.g. to search."
+        }
+      }
+    }
+  }
+}

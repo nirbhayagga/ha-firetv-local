@@ -1,0 +1,12 @@
+{
+  "domain": "firetv_local",
+  "name": "Fire TV Local",
+  "codeowners": ["@nirbhayagga"],
+  "config_flow": true,
+  "documentation": "https://github.com/nirbhayagga/ha-firetv-local",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/nirbhayagga/ha-firetv-local/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
