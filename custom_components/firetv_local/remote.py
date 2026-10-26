@@ -9,8 +9,10 @@ from typing import Any
 from homeassistant.components.remote import (
     ATTR_ACTIVITY,
     ATTR_DELAY_SECS,
+    ATTR_HOLD_SECS,
     ATTR_NUM_REPEATS,
     DEFAULT_DELAY_SECS,
+    DEFAULT_HOLD_SECS,
     DEFAULT_NUM_REPEATS,
     RemoteEntity,
     RemoteEntityFeature,
@@ -74,12 +76,16 @@ class FireTVRemote(FireTVEntity, RemoteEntity):
                 translation_placeholders={"command": ", ".join(unknown), "commands": ", ".join(COMMANDS)},
             )
         delay = kwargs.get(ATTR_DELAY_SECS, DEFAULT_DELAY_SECS)
+        hold = kwargs.get(ATTR_HOLD_SECS, DEFAULT_HOLD_SECS)
+        client = self.coordinator.client
         for _ in range(kwargs.get(ATTR_NUM_REPEATS, DEFAULT_NUM_REPEATS)):
             for cmd in commands:
                 if cmd == "sleep":
                     await self._sleep()
+                elif hold:
+                    await self._call(client.press(cmd, hold))
                 else:
-                    await self._call(self.coordinator.client.press(cmd))
+                    await self._call(client.press(cmd))
                 await asyncio.sleep(delay)
 
     async def async_send_text(self, text: str, enter: bool = False) -> None:

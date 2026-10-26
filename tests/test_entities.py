@@ -163,6 +163,17 @@ async def test_remote_commands(hass: HomeAssistant, setup: AsyncMock) -> None:
     setup.launch.assert_awaited_with("org.jellyfin.androidtv")
 
 
+async def test_hold_secs(hass: HomeAssistant, setup: AsyncMock) -> None:
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        "send_command",
+        {"entity_id": REMOTE, "command": ["down", "home"], "hold_secs": 1.5, "delay_secs": 0},
+        blocking=True,
+    )
+    # The client holds the keys that can be held, and presses the others.
+    assert setup.press.await_args_list == [call("down", 1.5), call("home", 1.5)]
+
+
 async def test_send_text(hass: HomeAssistant, setup: AsyncMock) -> None:
     await hass.services.async_call(
         DOMAIN, "send_text", {"entity_id": REMOTE, "text": "héllo 👋", "enter": True}, blocking=True

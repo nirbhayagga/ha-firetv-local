@@ -1,5 +1,6 @@
 """Tests for the Fire TV API client, against mocked HTTP."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -45,6 +46,29 @@ async def test_buttons(client: FireTVClient, aioclient_mock: AiohttpClientMocker
     assert headers["X-Client-Token"] == "token"
     with pytest.raises(ValueError):
         await client.press("jump")
+
+
+async def test_holding_a_button(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.post(f"{API}/v1/FireTV?action=dpad_down", json={"description": "OK"})
+    aioclient_mock.post(f"{API}/v1/FireTV?action=home", json={"description": "OK"})
+    with patch("custom_components.firetv_local.api.asyncio.sleep") as sleep:
+        await client.press("down", 1.5)
+        sleep.assert_awaited_once_with(1.5)
+        await client.press("home", 1.5)  # one request, so it can't be held
+        sleep.assert_awaited_once()
+
+        sleep.side_effect = asyncio.CancelledError
+        with pytest.raises(asyncio.CancelledError):
+            await client.press("down", 1.5)
+    bodies = [(str(url), data) for _, url, data, _ in aioclient_mock.mock_calls]
+    down = f"{API}/v1/FireTV?action=dpad_down"
+    assert bodies == [
+        (down, b'{"keyActionType": "keyDown"}'),
+        (down, b'{"keyActionType": "keyUp"}'),
+        (f"{API}/v1/FireTV?action=home", None),
+        (down, b'{"keyActionType": "keyDown"}'),
+        (down, b'{"keyActionType": "keyUp"}'),  # released when the wait is cancelled
+    ]
 
 
 async def test_errors(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -> None:

@@ -21,7 +21,7 @@ API_KEY = "0987654321"  # the same on every Fire TV
 REQUEST_TIMEOUT = 8
 WAKE_TIMEOUT = 15
 
-# Remote buttons sent as a key-down and key-up pair.
+# Remote buttons sent as a key-down and key-up pair, so they can be held down between the two.
 HELD_KEYS = {
     "up": "dpad_up",
     "down": "dpad_down",
@@ -195,12 +195,17 @@ class FireTVClient:
         reply = await self.request("GET", "/v1/FireTV/properties", wake=wake)
         return reply if isinstance(reply, dict) else {}
 
-    async def press(self, command: str) -> None:
-        """Presses a remote button from COMMANDS."""
+    async def press(self, command: str, hold: float = 0) -> None:
+        """Presses a remote button from COMMANDS. hold keeps one from HELD_KEYS down that many
+        seconds; the others are a single request, so they're just pressed."""
         if command in HELD_KEYS:
             path = "/v1/FireTV?action=" + HELD_KEYS[command]
             await self.request("POST", path, {"keyActionType": "keyDown"})
-            await self.request("POST", path, {"keyActionType": "keyUp"})
+            try:
+                if hold:
+                    await asyncio.sleep(hold)
+            finally:  # also when the wait is cancelled, so the key isn't left down
+                await self.request("POST", path, {"keyActionType": "keyUp"})
         elif command in TAP_KEYS:
             await self.request("POST", "/v1/FireTV?action=" + TAP_KEYS[command])
         elif command in MEDIA_KEYS:
