@@ -1,6 +1,7 @@
 """Tests for the Fire TV API client, against mocked HTTP."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -68,6 +69,21 @@ async def test_holding_a_button(client: FireTVClient, aioclient_mock: AiohttpCli
         (f"{API}/v1/FireTV?action=home", None),
         (down, b'{"keyActionType": "keyDown"}'),
         (down, b'{"keyActionType": "keyUp"}'),  # released when the wait is cancelled
+    ]
+
+
+async def test_scan(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -> None:
+    aioclient_mock.post(f"{API}/v1/media?action=scan", json={"description": "OK"})
+    await client.press("rewind")
+    await client.press("fast_forward")
+    with patch("custom_components.firetv_local.api.asyncio.sleep") as sleep:
+        await client.press("fast_forward", 2)
+    sleep.assert_awaited_once_with(2)
+    assert [json.loads(data) for _, _, data, _ in aioclient_mock.mock_calls] == [
+        {"direction": "back", "keyAction": {"keyActionType": "keyDownUp"}},
+        {"direction": "forward", "keyAction": {"keyActionType": "keyDownUp"}},
+        {"direction": "forward", "keyAction": {"keyActionType": "keyDown"}},
+        {"direction": "forward", "keyAction": {"keyActionType": "keyUp"}},
     ]
 
 

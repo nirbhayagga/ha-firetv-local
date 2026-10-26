@@ -238,11 +238,11 @@ async def send(hass: HomeAssistant, command: str | list[str]) -> None:
 async def test_androidtv_commands(hass: HomeAssistant, setup: AsyncMock) -> None:
     # universal-remote-card's Fire TV layout sends androidtv's key names.
     await send(hass, ["UP", "DOWN", "LEFT", "RIGHT", "CENTER", "BACK", "HOME", "MENU"])
-    await send(hass, ["VOLUME_UP", "VOLUME_DOWN", "MUTE", "PLAY_PAUSE", "PAUSE"])
+    await send(hass, ["VOLUME_UP", "VOLUME_DOWN", "MUTE", "PLAY_PAUSE", "PAUSE", "REWIND", "FAST_FORWARD"])
     assert setup.press.await_args_list == [
         call(c)
         for c in ("up", "down", "left", "right", "select", "back", "home", "menu")
-        + ("volume_up", "volume_down", "mute", "play_pause", "pause")
+        + ("volume_up", "volume_down", "mute", "play_pause", "pause", "rewind", "fast_forward")
     ]
 
     await send(hass, "POWER")  # follows the assumed state

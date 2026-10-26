@@ -8,6 +8,7 @@ Amazon account or internet connection is involved.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 from typing import Any
@@ -36,7 +37,11 @@ HELD_KEYS = {
 TAP_KEYS = {"home": "home", "back": "back", "mute": "mute", "guide": "epg", "sleep": "sleep"}
 # Media actions; "play" toggles play/pause, and is Next/Go on Amazon's on-screen keyboard.
 MEDIA_KEYS = {"play_pause": "play", "pause": "pause"}
-COMMANDS = (*HELD_KEYS, *TAP_KEYS, *MEDIA_KEYS)
+# Media scans, by direction. The body is the one most other clients send: a press is keyDownUp, and a
+# hold is keyDown and keyUp. Others send durationInSeconds, which kept scanning on a Fire OS 8 stick and
+# was refused with "backward". Unverified on Fire OS 6.
+SCAN_KEYS = {"rewind": "back", "fast_forward": "forward"}
+COMMANDS = (*HELD_KEYS, *TAP_KEYS, *MEDIA_KEYS, *SCAN_KEYS)
 
 
 class FireTVError(Exception):
@@ -196,22 +201,36 @@ class FireTVClient:
         return reply if isinstance(reply, dict) else {}
 
     async def press(self, command: str, hold: float = 0) -> None:
-        """Presses a remote button from COMMANDS. hold keeps one from HELD_KEYS down that many
-        seconds; the others are a single request, so they're just pressed."""
+        """Presses a remote button from COMMANDS. hold keeps one from HELD_KEYS or SCAN_KEYS down
+        that many seconds; the others are a single request, so they're just pressed."""
         if command in HELD_KEYS:
             path = "/v1/FireTV?action=" + HELD_KEYS[command]
-            await self.request("POST", path, {"keyActionType": "keyDown"})
-            try:
-                if hold:
-                    await asyncio.sleep(hold)
-            finally:  # also when the wait is cancelled, so the key isn't left down
-                await self.request("POST", path, {"keyActionType": "keyUp"})
+            await self._hold(path, lambda action: {"keyActionType": action}, hold)
         elif command in TAP_KEYS:
             await self.request("POST", "/v1/FireTV?action=" + TAP_KEYS[command])
         elif command in MEDIA_KEYS:
             await self.request("POST", "/v1/media?action=" + MEDIA_KEYS[command])
+        elif command in SCAN_KEYS:
+            direction = SCAN_KEYS[command]
+
+            def scan(action: str) -> dict[str, Any]:
+                return {"direction": direction, "keyAction": {"keyActionType": action}}
+
+            if hold:
+                await self._hold("/v1/media?action=scan", scan, hold)
+            else:
+                await self.request("POST", "/v1/media?action=scan", scan("keyDownUp"))
         else:
             raise ValueError(f"unknown command {command}")
+
+    async def _hold(self, path: str, body: Callable[[str], dict[str, Any]], hold: float) -> None:
+        """Sends a key-down, waits hold seconds, and sends the key-up."""
+        await self.request("POST", path, body("keyDown"))
+        try:
+            if hold:
+                await asyncio.sleep(hold)
+        finally:  # also when the wait is cancelled, so the key isn't left down
+            await self.request("POST", path, body("keyUp"))
 
     async def keyboard(self) -> dict[str, Any]:
         """{"state": "hidden" | "visible" | "text", "text": ...}"""

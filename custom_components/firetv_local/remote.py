@@ -49,6 +49,8 @@ ANDROIDTV_COMMANDS = {
     "MUTE": "mute",
     "PLAY_PAUSE": "play_pause",
     "PAUSE": "pause",
+    "REWIND": "rewind",
+    "FAST_FORWARD": "fast_forward",
     "SLEEP": "sleep",
     "SUSPEND": "sleep",
     "WAKEUP": "wake",
