@@ -1,6 +1,6 @@
 """Tests for the media player and remote entities."""
 
-from unittest.mock import AsyncMock, call
+from unittest.mock import AsyncMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
@@ -33,6 +33,18 @@ async def test_states_and_sources(hass: HomeAssistant, setup: AsyncMock) -> None
     assert state.attributes["assumed_state"] is True
     assert hass.states.get(REMOTE).attributes["activity_list"] == ["Disney+", "Jellyfin"]
     setup.apps.assert_awaited_with(wake=False)  # polling never turns the TV on
+
+
+async def test_apps_are_read_right_after_boot(
+    hass: HomeAssistant, mock_client: AsyncMock, config_entry: MockConfigEntry
+) -> None:
+    # time.monotonic() counts from boot, so on a host that just started it's below APPS_REFRESH.
+    with patch("custom_components.firetv_local.coordinator.time") as clock:
+        clock.monotonic.return_value = 5.0
+        config_entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert hass.states.get(MP).attributes["source_list"] == ["Disney+", "Jellyfin"]
 
 
 async def test_power_is_assumed(hass: HomeAssistant, setup: AsyncMock) -> None:

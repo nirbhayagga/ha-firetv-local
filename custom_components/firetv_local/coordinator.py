@@ -79,7 +79,8 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         self.client = client
         self.assumed_on = True
         self.amazon_apps: list[App] = []
-        self._apps_fetched = 0.0
+        # None until the list is read; time.monotonic() counts from boot, so 0 isn't long ago.
+        self._apps_fetched: float | None = None
 
     @property
     def is_on(self) -> bool:
@@ -87,7 +88,8 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 
     async def _async_update_data(self) -> FireTVState:
         reachable = await self.client.is_awake()
-        if reachable and time.monotonic() - self._apps_fetched > APPS_REFRESH.total_seconds():
+        fetched = self._apps_fetched
+        if reachable and (fetched is None or time.monotonic() - fetched > APPS_REFRESH.total_seconds()):
             try:
                 self.amazon_apps = await self.client.apps(wake=False)
                 self._apps_fetched = time.monotonic()
