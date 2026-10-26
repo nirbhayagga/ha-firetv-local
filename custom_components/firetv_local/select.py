@@ -29,9 +29,13 @@ async def async_setup_entry(
 
 
 class TargetSelect(WatchdogEntity, SelectEntity):
-    """An app, an HDMI input, or what the button normally does; the watchdog lists the choices."""
+    """An app, an HDMI input, or what the button normally does; the watchdog lists the choices.
 
-    _stock = "Stock"
+    The apps and inputs are options by name, as the watchdog names them; the stock option is a key
+    the translations label (stock, or amazon_home for the Home button).
+    """
+
+    _stock = "stock"
 
     def _value(self) -> str:
         raise NotImplementedError
@@ -66,7 +70,7 @@ class TargetSelect(WatchdogEntity, SelectEntity):
 
 class HomeAppSelect(TargetSelect):
     _attr_translation_key = "home_app"
-    _stock = "Amazon home"
+    _stock = "amazon_home"
 
     def __init__(self, coordinator: WatchdogCoordinator) -> None:
         super().__init__(coordinator, "home_app")
@@ -79,12 +83,12 @@ class HomeAppSelect(TargetSelect):
 
 
 class ButtonSelect(TargetSelect):
-    _attr_icon = "mdi:remote"
+    _attr_translation_key = "button"
 
     def __init__(self, coordinator: WatchdogCoordinator, key: str, name: str) -> None:
         super().__init__(coordinator, f"button_{key.lower()}")
         self._key = key
-        self._attr_name = name  # from the watchdog, e.g. "Alexa button"
+        self._attr_translation_placeholders = {"button": name}  # from the watchdog, e.g. "Alexa button"
 
     def _value(self) -> str:
         return self.settings.get("buttons", {}).get(self._key, "")
@@ -93,19 +97,18 @@ class ButtonSelect(TargetSelect):
         await self.coordinator.save(buttons={**self.settings.get("buttons", {}), self._key: value})
 
 
-SLEEP_TIMER_OFF = "Off"
+SLEEP_TIMER_OFF = "off"
 
 
 def duration_label(duration: timedelta) -> str:
-    """ "30 minutes", or "1:30:30" for a length with seconds."""
+    """The length as H:MM:SS, e.g. 0:30:00: the same form the set_sleep_timer action takes, and one
+    that needs no translating."""
     seconds = int(duration.total_seconds())
-    if seconds % 60:
-        return str(timedelta(seconds=seconds))
-    return "1 minute" if seconds == 60 else f"{seconds // 60} minutes"
+    return f"{seconds // 3600}:{seconds // 60 % 60:02}:{seconds % 60:02}"
 
 
 class SleepTimerSelect(FireTVEntity, SelectEntity):
-    """Starts the sleep timer, or clears it with Off. A length set with the action joins the options."""
+    """Starts the sleep timer, or clears it with off. A length set with the action joins the options."""
 
     _attr_translation_key = "sleep_timer"
     _attr_assumed_state = False

@@ -17,18 +17,9 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, async_get_current_platform
-import voluptuous as vol
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import (
-    ATTR_DURATION,
-    DOMAIN,
-    SERVICE_CLEAR_SLEEP_TIMER,
-    SERVICE_SET_SLEEP_TIMER,
-    SLEEP_TIMER_MAX,
-    SLEEP_TIMER_MIN,
-)
+from .const import DOMAIN
 from .coordinator import FireTVConfigEntry, FireTVCoordinator
 from .entity import FireTVEntity
 
@@ -43,17 +34,6 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     async_add_entities([FireTVMediaPlayer(entry.runtime_data.tv)])
-    platform = async_get_current_platform()
-    platform.async_register_entity_service(
-        SERVICE_SET_SLEEP_TIMER,
-        {
-            vol.Required(ATTR_DURATION): vol.All(
-                cv.time_period, vol.Range(min=SLEEP_TIMER_MIN, max=SLEEP_TIMER_MAX)
-            )
-        },
-        "async_set_sleep_timer",
-    )
-    platform.async_register_entity_service(SERVICE_CLEAR_SLEEP_TIMER, None, "async_clear_sleep_timer")
 
 
 # The watchdog's playback reading as a state; a screensaver counts as idle, as Roku's integration has it.
@@ -121,24 +101,26 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
         await self._sleep()
 
     async def async_volume_up(self) -> None:
-        await self._call(self.coordinator.client.press("volume_up"))
+        await self._press("volume_up")
 
     async def async_volume_down(self) -> None:
-        await self._call(self.coordinator.client.press("volume_down"))
+        await self._press("volume_down")
 
     async def async_mute_volume(self, mute: bool) -> None:
         # The API only has a toggle, and can't say whether it's muted, so is_volume_muted stays None.
-        await self._call(self.coordinator.client.press("mute"))
+        await self._press("mute")
 
     async def async_media_play_pause(self) -> None:
-        await self._call(self.coordinator.client.press("play_pause"))
+        await self._press("play_pause")
 
     async def async_media_play(self) -> None:
-        # The API only has a toggle for play.
-        await self._call(self.coordinator.client.press("play_pause"))
+        # The API only has a toggle for play, so it's not sent when the watchdog has just seen the
+        # app playing: that would pause it.
+        if self.state != MediaPlayerState.PLAYING or self.coordinator.live_state() is None:
+            await self._press("play_pause")
 
     async def async_media_pause(self) -> None:
-        await self._call(self.coordinator.client.press("pause"))
+        await self._press("pause")
 
     async def async_select_source(self, source: str) -> None:
         await self._call(self.coordinator.launch(self._package(source)))
@@ -158,7 +140,11 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
     ) -> BrowseMedia:
         """The apps, as Roku lists them. The icons are on Amazon's servers, so they're linked directly."""
         if media_content_id not in (None, "", APPS):
-            raise BrowseError(f"Media not found: {media_content_type} / {media_content_id}")
+            raise BrowseError(
+                translation_domain=DOMAIN,
+                translation_key="media_not_found",
+                translation_placeholders={"media_content_id": str(media_content_id)},
+            )
         data = self.coordinator.data
         apps = [
             BrowseMedia(

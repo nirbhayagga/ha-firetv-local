@@ -7,12 +7,14 @@ from typing import Any
 
 from homeassistant.config_entries import (
     SOURCE_REAUTH,
+    ConfigEntryState,
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlowWithReload,
 )
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_TOKEN
+from homeassistant.const import CONF_HOST, CONF_TOKEN
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.selector import (
@@ -40,7 +42,7 @@ from .const import (
     WATCHDOG_DEVICE,
 )
 from .coordinator import FireTVConfigEntry, parse_extra_apps
-from .lan import async_get_mac
+from .lan import async_get_mac, async_resolve
 from .watchdog import (
     WatchdogCannotConnect,
     WatchdogClient,
@@ -50,6 +52,7 @@ from .watchdog import (
 )
 
 PIN_SCHEMA = vol.Schema({vol.Required(CONF_PIN): str})
+HOST_SCHEMA = vol.Schema({vol.Required(CONF_HOST): str})
 
 
 class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -59,7 +62,6 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._host = ""
-        self._name = DEFAULT_NAME
         self._client: FireTVClient | None = None
 
     @staticmethod
@@ -83,24 +85,41 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
         self._host = host
         return None
 
+    async def _check_host(self, host: str) -> str | None:
+        """Finds the TV at host (an address or a name) and claims it for this flow, before anything
+        shows on its screen: a TV that's already set up, or being set up from discovery, aborts here.
+        Returns an error key, or None, with the TV's IP address in self._host."""
+        try:
+            host = await async_resolve(self.hass, host)
+        except OSError:
+            return "cannot_connect"
+        self._async_abort_entries_match({CONF_HOST: host})
+        for flow in self._async_in_progress(include_uninitialized=True):
+            if flow["context"].get("host") == host:
+                raise AbortFlow("already_in_progress")
+        # Reaching it puts its MAC address in the ARP cache. The address identifies the TV when its
+        # IP address changes, and wakes it from deep sleep.
+        if not await FireTVClient(async_get_clientsession(self.hass), host).is_awake():
+            return "cannot_connect"
+        if mac := await async_get_mac(self.hass, host):
+            await self.async_set_unique_id(mac)
+            self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+        self._host = host
+        self.context["host"] = host
+        return None
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
-            self._async_abort_entries_match({CONF_HOST: host})
-            self._name = user_input.get(CONF_NAME) or DEFAULT_NAME
-            if (error := await self._show_pin(host)) is None:
-                # The MAC address identifies the TV when its address changes, and wakes it from deep sleep
-                if mac := await async_get_mac(self.hass, host):
-                    await self.async_set_unique_id(mac)
-                    self._abort_if_unique_id_configured(updates={CONF_HOST: host})
+            error = await self._check_host(host) or await self._show_pin(self._host)
+            if error is None:
                 return await self.async_step_pin()
             errors["base"] = error
-        schema = vol.Schema(
-            {vol.Required(CONF_HOST): str, vol.Optional(CONF_NAME, default=DEFAULT_NAME): str}
-        )
         return self.async_show_form(
-            step_id="user", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(HOST_SCHEMA, user_input),
+            errors=errors,
         )
 
     async def async_step_dhcp(self, discovery_info: DhcpServiceInfo) -> ConfigFlowResult:
@@ -113,6 +132,7 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
         if not await FireTVClient(async_get_clientsession(self.hass), host).is_awake():
             return self.async_abort(reason="not_firetv")
         self._host = host
+        self.context["host"] = host
         self.context["title_placeholders"] = {"host": host}
         return await self.async_step_discovery_confirm()
 
@@ -121,15 +141,11 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._name = user_input.get(CONF_NAME) or DEFAULT_NAME
             if (error := await self._show_pin(self._host)) is None:
                 return await self.async_step_pin()
             errors["base"] = error
         return self.async_show_form(
-            step_id="discovery_confirm",
-            data_schema=vol.Schema({vol.Optional(CONF_NAME, default=DEFAULT_NAME): str}),
-            errors=errors,
-            description_placeholders={"host": self._host},
+            step_id="discovery_confirm", errors=errors, description_placeholders={"host": self._host}
         )
 
     async def async_step_pin(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -150,7 +166,7 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
                         self._get_reauth_entry(), data_updates={CONF_TOKEN: token}
                     )
                 return self.async_create_entry(
-                    title=self._name, data={CONF_HOST: self._host, CONF_TOKEN: token}
+                    title=DEFAULT_NAME, data={CONF_HOST: self._host, CONF_TOKEN: token}
                 )
         return self.async_show_form(
             step_id="pin",
@@ -179,12 +195,12 @@ class FireTVConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             host = user_input[CONF_HOST].strip()
-            client = FireTVClient(async_get_clientsession(self.hass), host, entry.data[CONF_TOKEN])
             try:
-                await client.status()
+                host = await async_resolve(self.hass, host)
+                await FireTVClient(async_get_clientsession(self.hass), host, entry.data[CONF_TOKEN]).status()
             except InvalidAuth:
                 errors["base"] = "not_paired"
-            except CannotConnect:
+            except (CannotConnect, OSError):
                 errors["base"] = "cannot_connect"
             except FireTVError:
                 LOGGER.exception("Couldn't check %s", host)
@@ -203,42 +219,54 @@ class FireTVOptionsFlow(OptionsFlowWithReload):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        options = self.config_entry.options
         if user_input is not None:
             try:
                 parse_extra_apps(user_input.get(CONF_EXTRA_APPS, ""))
             except ValueError:
                 errors[CONF_EXTRA_APPS] = "invalid_extra_apps"
-            if url := user_input.get(CONF_WATCHDOG_URL, "").strip():
+            url = user_input.get(CONF_WATCHDOG_URL, "").strip()
+            # The saved password isn't shown, so an empty field keeps it.
+            password = user_input.get(CONF_WATCHDOG_PASSWORD) or options.get(CONF_WATCHDOG_PASSWORD, "")
+            if url:
                 user_input[CONF_WATCHDOG_URL] = url
-                errors.update(await self._check_watchdog(url, user_input.get(CONF_WATCHDOG_PASSWORD, "")))
+                user_input[CONF_WATCHDOG_PASSWORD] = password
+                # Checked when it's new or changed, so other options can be saved while it's down.
+                if (url, password) != (options.get(CONF_WATCHDOG_URL), options.get(CONF_WATCHDOG_PASSWORD)):
+                    errors.update(await self._check_watchdog(url, password))
+            else:
+                user_input.pop(CONF_WATCHDOG_URL, None)
+                user_input.pop(CONF_WATCHDOG_PASSWORD, None)
             if not errors:
                 return self.async_create_entry(data=user_input)
-        coordinator = self.config_entry.runtime_data.tv
-        options = self.config_entry.options
-        known = [SelectOptionDict(value=a.package, label=a.name) for a in coordinator.amazon_apps]
-        known += [SelectOptionDict(value=a["id"], label=a["name"]) for a in coordinator.extra_watchdog_apps()]
+        known: list[SelectOptionDict] = []
+        if self.config_entry.state is ConfigEntryState.LOADED:  # otherwise there's no app list to offer
+            coordinator = self.config_entry.runtime_data.tv
+            known = [SelectOptionDict(value=a.package, label=a.name) for a in coordinator.amazon_apps]
+            known += [
+                SelectOptionDict(value=a["id"], label=a["name"]) for a in coordinator.extra_watchdog_apps()
+            ]
         known_packages = {o["value"] for o in known}
         known += [  # hidden apps the list no longer has stay selectable
             SelectOptionDict(value=p, label=p)
             for p in options.get(CONF_HIDDEN_APPS, [])
             if p not in known_packages
         ]
+        # No defaults: a field cleared in the form is left out of the input, and so cleared here.
         schema = vol.Schema(
             {
-                vol.Optional(CONF_HIDDEN_APPS, default=options.get(CONF_HIDDEN_APPS, [])): SelectSelector(
+                vol.Optional(CONF_HIDDEN_APPS): SelectSelector(
                     SelectSelectorConfig(options=known, multiple=True)
                 ),
-                vol.Optional(CONF_EXTRA_APPS, default=options.get(CONF_EXTRA_APPS, "")): TextSelector(
-                    TextSelectorConfig(multiline=True)
-                ),
+                vol.Optional(CONF_EXTRA_APPS): TextSelector(TextSelectorConfig(multiline=True)),
                 vol.Optional(CONF_WATCHDOG_URL): TextSelector(TextSelectorConfig(type=TextSelectorType.URL)),
                 vol.Optional(CONF_WATCHDOG_PASSWORD): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
                 ),
             }
         )
-        # Suggested rather than default, so clearing the address turns the watchdog off.
-        schema = self.add_suggested_values_to_schema(schema, user_input or options)
+        suggested = {k: v for k, v in (user_input or options).items() if k != CONF_WATCHDOG_PASSWORD}
+        schema = self.add_suggested_values_to_schema(schema, suggested)
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
     async def _check_watchdog(self, url: str, password: str) -> dict[str, str]:

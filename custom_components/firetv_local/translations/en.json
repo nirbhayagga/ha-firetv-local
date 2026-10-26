@@ -5,22 +5,14 @@
       "user": {
         "description": "Turn the Fire TV on. It will show a PIN to pair with. No Amazon account is needed.",
         "data": {
-          "host": "Host",
-          "name": "Name"
+          "host": "Host"
         },
         "data_description": {
-          "host": "IP address of the Fire TV. Give it a fixed address in your router so it doesn't change.",
-          "name": "Name for the device in Home Assistant."
+          "host": "IP address of the Fire TV, or a name that resolves to it; the address is what's kept. Give it a fixed address in your router so it doesn't change."
         }
       },
       "discovery_confirm": {
-        "description": "Pair with the Fire TV at {host}? It will show a PIN to pair with. No Amazon account is needed.",
-        "data": {
-          "name": "Name"
-        },
-        "data_description": {
-          "name": "Name for the device in Home Assistant."
-        }
+        "description": "Pair with the Fire TV at {host}? It will show a PIN to pair with. No Amazon account is needed."
       },
       "pin": {
         "description": "Enter the PIN the TV at {host} shows.",
@@ -67,7 +59,7 @@
         "data_description": {
           "extra_apps": "One per line as Name = package, e.g. Wholphin = com.github.damontecres.wholphin",
           "watchdog_url": "Optional: the firetv-reclaim watchdog's phone page, e.g. http://homelab:8080. Leave empty without it.",
-          "watchdog_password": "Its REMOTE_PASSWORD, if one is set."
+          "watchdog_password": "Its REMOTE_PASSWORD, if one is set. Leave empty to keep the saved one."
         }
       }
     },
@@ -100,10 +92,22 @@
     },
     "select": {
       "home_app": {
-        "name": "Home button"
+        "name": "Home button",
+        "state": {
+          "amazon_home": "Amazon home"
+        }
+      },
+      "button": {
+        "name": "{button}",
+        "state": {
+          "stock": "Stock"
+        }
       },
       "sleep_timer": {
-        "name": "Sleep timer"
+        "name": "Sleep timer",
+        "state": {
+          "off": "Off"
+        }
       }
     },
     "sensor": {
@@ -120,6 +124,11 @@
       },
       "remove_app": {
         "name": "Remove {app}"
+      }
+    },
+    "text": {
+      "text_box": {
+        "name": "Text box"
       }
     }
   },
@@ -147,6 +156,21 @@
     },
     "watchdog_failed": {
       "message": "The watchdog refused the change: {error}"
+    },
+    "watchdog_cannot_connect": {
+      "message": "Can't reach the watchdog: {error}"
+    },
+    "watchdog_invalid_auth": {
+      "message": "Wrong watchdog password. Change it under the integration's Configure."
+    },
+    "watchdog_unknown_device": {
+      "message": "The watchdog doesn't look after this TV ({device}). Add it to the watchdog's DEVICES."
+    },
+    "watchdog_update_failed": {
+      "message": "Couldn't read the TV's settings from the watchdog: {error}"
+    },
+    "media_not_found": {
+      "message": "Nothing to browse at {media_content_id}; the media browser only lists the apps."
     }
   },
   "services": {
@@ -177,6 +201,16 @@
     "clear_sleep_timer": {
       "name": "Clear sleep timer",
       "description": "Cancels the sleep timer."
+    }
+  },
+  "issues": {
+    "watchdog_unknown_device": {
+      "title": "The watchdog doesn't look after {title}",
+      "description": "The firetv-reclaim watchdog has no device {device}. Add the TV's address to the watchdog's DEVICES, or if its address changed, update it with Reconfigure on the integration and in the watchdog."
+    },
+    "watchdog_invalid_auth": {
+      "title": "Wrong watchdog password for {title}",
+      "description": "The firetv-reclaim watchdog refuses the password. Enter its REMOTE_PASSWORD under the integration's Configure."
     }
   }
 }

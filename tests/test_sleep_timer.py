@@ -24,7 +24,7 @@ MP = "media_player.living_room"
 REMOTE = "remote.living_room"
 SELECT = "select.living_room_sleep_timer"
 SENSOR = "sensor.living_room_sleep_timer_ends"
-OPTIONS = ["Off", "15 minutes", "30 minutes", "45 minutes", "60 minutes", "90 minutes", "120 minutes"]
+OPTIONS = ["off", "0:15:00", "0:30:00", "0:45:00", "1:00:00", "1:30:00", "2:00:00"]
 
 
 async def set_up(hass: HomeAssistant, entry: MockConfigEntry, freezer: FrozenDateTimeFactory) -> None:
@@ -73,46 +73,46 @@ async def saved(hass: HomeAssistant) -> None:
 
 async def test_select_and_sensor(hass: HomeAssistant, setup: AsyncMock) -> None:
     assert hass.states.get(SELECT).attributes["options"] == OPTIONS
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
-    await select(hass, "30 minutes")
-    assert timer(hass) == ("30 minutes", (NOW + timedelta(minutes=30)).isoformat())
-    await select(hass, "Off")
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
+    await select(hass, "0:30:00")
+    assert timer(hass) == ("0:30:00", (NOW + timedelta(minutes=30)).isoformat())
+    await select(hass, "off")
+    assert timer(hass) == ("off", STATE_UNKNOWN)
     setup.press.assert_not_awaited()
 
 
 async def test_the_timer_puts_the_tv_to_sleep(
     hass: HomeAssistant, setup: AsyncMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    await select(hass, "15 minutes")
+    await select(hass, "0:15:00")
     await wait(hass, freezer, 14)
     setup.press.assert_not_awaited()
     await wait(hass, freezer, 1)
     setup.press.assert_awaited_once_with("sleep")  # the same as turning it off
     assert hass.states.get(MP).state == STATE_OFF
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
 
 
 async def test_set_and_clear_actions(hass: HomeAssistant, setup: AsyncMock) -> None:
     await set_timer(hass, {"minutes": 25})
-    assert timer(hass) == ("25 minutes", (NOW + timedelta(minutes=25)).isoformat())
-    assert hass.states.get(SELECT).attributes["options"] == [*OPTIONS[:2], "25 minutes", *OPTIONS[2:]]
+    assert timer(hass) == ("0:25:00", (NOW + timedelta(minutes=25)).isoformat())
+    assert hass.states.get(SELECT).attributes["options"] == [*OPTIONS[:2], "0:25:00", *OPTIONS[2:]]
 
     await set_timer(hass, "01:30:30")  # replaces the running one
     assert timer(hass) == ("1:30:30", (NOW + timedelta(hours=1, minutes=30, seconds=30)).isoformat())
-    assert hass.states.get(SELECT).attributes["options"] == [*OPTIONS[:6], "1:30:30", "120 minutes"]
+    assert hass.states.get(SELECT).attributes["options"] == [*OPTIONS[:6], "1:30:30", "2:00:00"]
 
     await set_timer(hass, 3600)
     assert hass.states.get(SELECT).attributes["options"] == OPTIONS
-    assert timer(hass)[0] == "60 minutes"
+    assert timer(hass)[0] == "1:00:00"
 
     for duration in ({"hours": 25}, {"seconds": 30}):
         with pytest.raises(vol.Invalid):
             await set_timer(hass, duration)
-    assert timer(hass)[0] == "60 minutes"
+    assert timer(hass)[0] == "1:00:00"
 
     await hass.services.async_call(DOMAIN, "clear_sleep_timer", {"entity_id": MP}, blocking=True)
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
     setup.press.assert_not_awaited()
 
 
@@ -127,29 +127,29 @@ async def test_set_and_clear_actions(hass: HomeAssistant, setup: AsyncMock) -> N
 async def test_turning_the_tv_off_clears_it(
     hass: HomeAssistant, setup: AsyncMock, domain: str, service: str, data: dict[str, Any]
 ) -> None:
-    await select(hass, "30 minutes")
+    await select(hass, "0:30:00")
     await hass.services.async_call(domain, service, data, blocking=True)
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
 
 
 async def test_a_failed_turn_off_keeps_it(hass: HomeAssistant, setup: AsyncMock) -> None:
-    await select(hass, "30 minutes")
+    await select(hass, "0:30:00")
     setup.press.side_effect = CannotConnect("timed out")
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call(MP_DOMAIN, "turn_off", {"entity_id": MP}, blocking=True)
-    assert timer(hass)[0] == "30 minutes"
+    assert timer(hass)[0] == "0:30:00"
 
 
 async def test_skipped_while_the_tv_is_off(
     hass: HomeAssistant, setup: AsyncMock, freezer: FrozenDateTimeFactory
 ) -> None:
-    await select(hass, "15 minutes")
+    await select(hass, "0:15:00")
     setup.is_awake.return_value = False
     await wait(hass, freezer, SCAN_INTERVAL.total_seconds() / 60)
     assert hass.states.get(MP).state == STATE_OFF
     await wait(hass, freezer, 15)
     setup.press.assert_not_awaited()
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
 
 
 async def test_errors(
@@ -157,15 +157,15 @@ async def test_errors(
 ) -> None:
     # No one's waiting on the timer, so errors are logged.
     setup.press.side_effect = CannotConnect("timed out")
-    await select(hass, "15 minutes")
+    await select(hass, "0:15:00")
     with caplog.at_level(logging.WARNING):
         await wait(hass, freezer, 15)
     assert "The sleep timer couldn't put 192.168.1.50 to sleep: timed out" in caplog.text
-    assert timer(hass) == ("Off", STATE_UNKNOWN)
+    assert timer(hass) == ("off", STATE_UNKNOWN)
     assert hass.states.get(MP).state == STATE_ON
 
     setup.press.side_effect = InvalidAuth
-    await select(hass, "15 minutes")
+    await select(hass, "0:15:00")
     await wait(hass, freezer, 15)
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [f["context"]["source"] for f in flows] == ["reauth"]
@@ -174,9 +174,9 @@ async def test_errors(
 @pytest.mark.parametrize(
     ("ends", "option", "slept"),
     [
-        (NOW + timedelta(minutes=10), "30 minutes", False),  # still running
-        (NOW - timedelta(minutes=2), "Off", True),  # ended during the restart
-        (NOW - timedelta(minutes=10), "Off", False),  # too long ago
+        (NOW + timedelta(minutes=10), "0:30:00", False),  # still running
+        (NOW - timedelta(minutes=2), "off", True),  # ended during the restart
+        (NOW - timedelta(minutes=10), "off", False),  # too long ago
     ],
 )
 async def test_restored_after_a_restart(
@@ -199,7 +199,7 @@ async def test_restored_after_a_restart(
     await set_up(hass, config_entry, freezer)
     assert timer(hass)[0] == option
     assert mock_client.press.await_count == slept
-    if option != "Off":
+    if option != "off":
         assert timer(hass)[1] == ends.isoformat()
         await wait(hass, freezer, 10)
         mock_client.press.assert_awaited_once_with("sleep")
@@ -215,15 +215,15 @@ async def test_kept_across_a_reload_and_removed_with_the_entry(
     freezer: FrozenDateTimeFactory,
     hass_storage: dict[str, Any],
 ) -> None:
-    await select(hass, "30 minutes")
+    await select(hass, "0:30:00")
     await saved(hass)
     assert await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
-    assert timer(hass) == ("30 minutes", (NOW + timedelta(minutes=30)).isoformat())
+    assert timer(hass) == ("0:30:00", (NOW + timedelta(minutes=30)).isoformat())
     await wait(hass, freezer, 30)
     setup.press.assert_awaited_once_with("sleep")  # only by the new timer
 
-    await select(hass, "30 minutes")
+    await select(hass, "0:30:00")
     await saved(hass)
     key = f"{DOMAIN}.sleep_timer.{config_entry.entry_id}"
     assert hass_storage[key]["data"] == {

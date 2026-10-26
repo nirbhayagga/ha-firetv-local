@@ -24,6 +24,9 @@
       },
       "sleep_timer": {
         "default": "mdi:timer-outline"
+      },
+      "button": {
+        "default": "mdi:remote"
       }
     },
     "sensor": {
@@ -40,6 +43,11 @@
       },
       "remove_app": {
         "default": "mdi:delete-outline"
+      }
+    },
+    "text": {
+      "text_box": {
+        "default": "mdi:form-textbox"
       }
     }
   },

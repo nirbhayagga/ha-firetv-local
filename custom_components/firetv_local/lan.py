@@ -4,6 +4,7 @@ the network and its DIAL service doesn't answer."""
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import socket
 
 from homeassistant.core import HomeAssistant
@@ -24,6 +25,19 @@ def _mac_from_arp(host: str) -> str | None:
         if len(row) >= 4 and row[0] == host and int(row[2], 16) & ATF_COM:
             return format_mac(row[3])
     return None
+
+
+def _resolve(host: str) -> str:
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return socket.gethostbyname(host)
+
+
+async def async_resolve(hass: HomeAssistant, host: str) -> str:
+    """host's IP address: itself if it is one, else what its name resolves to (OSError if it doesn't).
+    The address is what's kept: the ARP cache, Wake-on-LAN and the watchdog's device names need it."""
+    return await hass.async_add_executor_job(_resolve, host)
 
 
 async def async_get_mac(hass: HomeAssistant, host: str) -> str | None:

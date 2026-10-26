@@ -3,7 +3,7 @@
   "name": "Fire TV Local",
   "codeowners": ["@nirbhayagga"],
   "config_flow": true,
-  "dhcp": [{ "hostname": "amazon-*" }],
+  "dhcp": [{ "hostname": "amazon-*" }, { "registered_devices": true }],
   "documentation": "https://github.com/nirbhayagga/ha-firetv-local",
   "integration_type": "device",
   "iot_class": "local_polling",

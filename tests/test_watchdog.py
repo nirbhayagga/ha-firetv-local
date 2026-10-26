@@ -1,14 +1,13 @@
 """Tests for the firetv-reclaim watchdog: its client, settings entities and options."""
 
-from collections.abc import Generator
-import copy
+import asyncio
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.media_player import ATTR_APP_ID, ATTR_APP_NAME, ATTR_INPUT_SOURCE
-from homeassistant.const import ATTR_ASSUMED_STATE, CONF_HOST, CONF_TOKEN
+from homeassistant.const import ATTR_ASSUMED_STATE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
@@ -34,91 +33,16 @@ from custom_components.firetv_local.watchdog import (
     WatchdogUnknownDevice,
 )
 
-from .conftest import HOST
+from .conftest import APPS, BOOTED, HDMI, HOST, PROJECTIVY, REPLY, URL
 
-URL = "http://homelab:8080"
-BOOTED = 1761400000
-REPLY = {
-    "settings": {
-        "home_app": "projectivy",
-        "buttons": {"APP_1": "disneyplus", "SEARCH": "key:TV_INPUT_HDMI_1"},
-        "apps": ["projectivy", "wholphin"],
-        "remove": ["netflix"],
-    },
-    "status": {"reachable": True, "helper": True, "booted": BOOTED, "checked": BOOTED + 3600},
-    "choices": {
-        "device": True,
-        "targets": [
-            {"value": "key:TV_INPUT_HDMI_1", "name": "HDMI 1"},
-            {"value": "disneyplus", "name": "Disney+"},
-            {"value": "projectivy", "name": "Projectivy"},
-            {"value": "wholphin", "name": "Wholphin"},
-        ],
-        "buttons": [{"key": "APP_1", "name": "App button 1"}, {"key": "SEARCH", "name": "Alexa button"}],
-        "apps": [
-            {"value": "projectivy", "name": "Projectivy", "installed": True},
-            {"value": "wholphin", "name": "Wholphin", "installed": True},
-            {"value": "kodi", "name": "Kodi", "installed": False},
-        ],
-        "remove": [
-            {"value": "netflix", "name": "Netflix", "installed": False},
-            {"value": "youtube", "name": "YouTube", "installed": True},
-        ],
-    },
-}
-
-
-HDMI = "com.spocky.projengmenu/com.spocky.projengmenu.ui.HDMI1Activity"
-APPS = [
-    # Disney+ is in Amazon's list too, which names it
-    {
-        "id": "com.disney.disneyplus/com.bamtechmedia.dominguez.main.MainActivity",
-        "name": "Disney+",
-        "icon": "",
-    },
-    {"id": HDMI, "name": "HDMI 1", "icon": ""},
-    {
-        "id": "com.spocky.projengmenu/com.spocky.projengmenu.ui.home.MainActivity",
-        "name": "Projectivy",
-        "icon": "",
-    },
-]
 NOW = BOOTED + 3600  # when REPLY's status was read
 MEDIA_PLAYER = "media_player.living_room"
-
-
-@pytest.fixture
-def watchdog_cls() -> Generator[AsyncMock]:
-    with (
-        patch("custom_components.firetv_local.WatchdogClient", autospec=True) as cls,
-        patch("custom_components.firetv_local.config_flow.WatchdogClient", new=cls),
-    ):
-        yield cls
-
-
-@pytest.fixture
-def mock_watchdog(watchdog_cls: AsyncMock) -> AsyncMock:
-    client = watchdog_cls.return_value
-    client.settings.return_value = copy.deepcopy(REPLY)
-    client.save.return_value = {"note": "Saved"}
-    client.apps.return_value = copy.deepcopy(APPS)
-    return client
-
-
-@pytest.fixture
-def watchdog_entry() -> MockConfigEntry:
-    return MockConfigEntry(
-        domain=DOMAIN,
-        title="Living Room",
-        data={CONF_HOST: HOST, CONF_TOKEN: "token"},
-        options={CONF_WATCHDOG_URL: URL, CONF_WATCHDOG_PASSWORD: "pw"},
-    )
 
 
 async def setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)  # the watchdog's first poll
 
 
 async def test_settings_entities(
@@ -133,7 +57,7 @@ async def test_settings_entities(
 
     home = hass.states.get("select.living_room_home_button")
     assert home.state == "Projectivy"
-    assert home.attributes["options"] == ["Amazon home", "HDMI 1", "Disney+", "Projectivy", "Wholphin"]
+    assert home.attributes["options"] == ["amazon_home", "HDMI 1", "Disney+", "Projectivy", "Wholphin"]
     assert hass.states.get("select.living_room_app_button_1").state == "Disney+"
     assert hass.states.get("select.living_room_alexa_button").state == "HDMI 1"
     assert hass.states.get("switch.living_room_install_projectivy").state == "on"
@@ -153,11 +77,11 @@ async def test_changing_settings(
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": "select.living_room_alexa_button", "option": "Stock"},
+        {"entity_id": "select.living_room_alexa_button", "option": "stock"},
         blocking=True,
     )
     mock_watchdog.save.assert_awaited_with(buttons={"APP_1": "disneyplus", "SEARCH": ""})
-    assert hass.states.get("select.living_room_alexa_button").state == "Stock"
+    assert hass.states.get("select.living_room_alexa_button").state == "stock"
 
     # Built on the change before it, without waiting for the next poll
     await hass.services.async_call(
@@ -207,14 +131,14 @@ async def test_watchdog_apps(
     await hass.services.async_call(
         "remote", "turn_on", {"entity_id": "remote.living_room", "activity": "Projectivy"}, blocking=True
     )
-    mock_watchdog.launch.assert_awaited_with(APPS[2]["id"])
+    mock_watchdog.launch.assert_awaited_with(PROJECTIVY)
 
 
 @pytest.mark.parametrize(
     ("hidden", "sources"),
     [
         # A launcher's HDMI shortcuts stay when the launcher is hidden
-        ([APPS[2]["id"]], ["Disney+", "HDMI 1", "Jellyfin"]),
+        ([PROJECTIVY], ["Disney+", "HDMI 1", "Jellyfin"]),
         ([HDMI], ["Disney+", "Jellyfin", "Projectivy"]),
     ],
 )
@@ -336,6 +260,27 @@ async def test_watchdog_down_at_setup(
     freezer.tick(WATCHDOG_INTERVAL)
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+    assert hass.states.get("select.living_room_home_button").state == "Projectivy"
+
+
+async def test_watchdog_slow_at_setup(
+    hass: HomeAssistant, mock_client: AsyncMock, mock_watchdog: AsyncMock, watchdog_entry: MockConfigEntry
+) -> None:
+    """The TV's entities don't wait for the watchdog's first answer."""
+    answer = asyncio.Event()
+
+    async def settings(choices: bool) -> dict:
+        await answer.wait()
+        return REPLY
+
+    mock_watchdog.settings.side_effect = settings
+    watchdog_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(watchdog_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(MEDIA_PLAYER).state == "on"
+    assert hass.states.get("select.living_room_home_button") is None
+    answer.set()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("select.living_room_home_button").state == "Projectivy"
 
 

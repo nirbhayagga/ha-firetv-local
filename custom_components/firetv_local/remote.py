@@ -20,12 +20,10 @@ from homeassistant.components.remote import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
-import homeassistant.helpers.config_validation as cv
-from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback, async_get_current_platform
-import voluptuous as vol
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import COMMANDS as BUTTONS
-from .const import ATTR_ENTER, ATTR_TEXT, DOMAIN, SERVICE_SEND_TEXT
+from .const import DOMAIN
 from .coordinator import FireTVConfigEntry, FireTVCoordinator
 from .entity import FireTVEntity
 
@@ -81,11 +79,6 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     async_add_entities([FireTVRemote(entry.runtime_data.tv)])
-    async_get_current_platform().async_register_entity_service(
-        SERVICE_SEND_TEXT,
-        {vol.Required(ATTR_TEXT): cv.string, vol.Optional(ATTR_ENTER, default=False): cv.boolean},
-        "async_send_text",
-    )
 
 
 class FireTVRemote(FireTVEntity, RemoteEntity):
@@ -105,10 +98,18 @@ class FireTVRemote(FireTVEntity, RemoteEntity):
     def activity_list(self) -> list[str]:
         return list(self.coordinator.data.apps) if self.coordinator.data else []
 
+    @property
+    def current_activity(self) -> str | None:
+        """The app in front, as the watchdog last saw it."""
+        live = self.coordinator.live_state()
+        return self.coordinator.app_name(live.get("app")) if live and self.is_on else None
+
     async def async_turn_on(self, **kwargs: Any) -> None:
+        # The activity is looked up first, so an unknown one fails without waking the TV.
+        target = self._package(kwargs[ATTR_ACTIVITY]) if kwargs.get(ATTR_ACTIVITY) else None
         await self._wake()
-        if activity := kwargs.get(ATTR_ACTIVITY):
-            await self._call(self.coordinator.launch(self._package(activity)))
+        if target:
+            await self._call(self.coordinator.launch(target))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._sleep()
@@ -143,11 +144,11 @@ class FireTVRemote(FireTVEntity, RemoteEntity):
             await self._call(client.set_text((await self._text_box())[:-1]))
         elif command == "enter":
             keyboard = await self._call(client.keyboard())
-            await self._call(client.press("play_pause" if text_box_open(keyboard) else "select"))
+            await self._press("play_pause" if text_box_open(keyboard) else "select")
         elif hold:
-            await self._call(client.press(command, hold))
+            await self._press(command, hold)
         else:
-            await self._call(client.press(command))
+            await self._press(command)
 
     async def _text_box(self) -> str:
         """The text in the text box open on the TV."""
@@ -163,4 +164,4 @@ class FireTVRemote(FireTVEntity, RemoteEntity):
         await self._text_box()
         await self._call(client.set_text(text))
         if enter:
-            await self._call(client.press("play_pause"))
+            await self._press("play_pause")

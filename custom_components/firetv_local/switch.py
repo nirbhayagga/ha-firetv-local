@@ -19,8 +19,14 @@ async def async_setup_entry(
 ) -> None:
     def make(watchdog: WatchdogCoordinator) -> list[WatchdogEntity]:
         choices = watchdog.data.choices
+        # Whether an app is on the TV decides whether its switch starts out enabled, and that's only
+        # known once the TV has been read (while asleep it can't be), so the rest wait for that.
+        installed = set(watchdog.data.settings.get("apps", []))
         return [
-            AppSwitch(watchdog, field, app) for field in ("apps", "remove") for app in choices.get(field, [])
+            AppSwitch(watchdog, field, app)
+            for field in ("apps", "remove")
+            for app in choices.get(field, [])
+            if choices.get("device") or field == "remove" or app["value"] in installed
         ]
 
     setup_watchdog_platform(entry, async_add_entities, make)

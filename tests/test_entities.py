@@ -9,6 +9,7 @@ from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
@@ -213,6 +214,12 @@ async def test_remote_commands(hass: HomeAssistant, setup: AsyncMock) -> None:
         REMOTE_DOMAIN, "turn_on", {"entity_id": REMOTE, "activity": "Jellyfin"}, blocking=True
     )
     setup.launch.assert_awaited_with("org.jellyfin.androidtv")
+    setup.wake.reset_mock()
+    with pytest.raises(ServiceValidationError):  # an unknown activity fails before the TV is woken
+        await hass.services.async_call(
+            REMOTE_DOMAIN, "turn_on", {"entity_id": REMOTE, "activity": "Nope"}, blocking=True
+        )
+    setup.wake.assert_not_awaited()
 
 
 async def test_hold_secs(hass: HomeAssistant, setup: AsyncMock) -> None:
@@ -310,6 +317,27 @@ async def test_errors(hass: HomeAssistant, setup: AsyncMock, config_entry: MockC
     await hass.async_block_till_done()
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [f["context"]["source"] for f in flows] == ["reauth"]
+
+
+async def test_text_box(hass: HomeAssistant, setup: AsyncMock) -> None:
+    text = "text.living_room_text_box"
+    assert hass.states.get(text).state == "unknown"
+    await hass.services.async_call(
+        "text", "set_value", {"entity_id": text, "value": "the bear"}, blocking=True
+    )
+    setup.set_text.assert_awaited_once_with("the bear")
+    assert hass.states.get(text).state == "the bear"
+
+    setup.keyboard.return_value = {"state": "hidden"}
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("text", "set_value", {"entity_id": text, "value": "x"}, blocking=True)
+
+
+async def test_actions_are_registered_without_a_tv(hass: HomeAssistant) -> None:
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert hass.services.has_service(DOMAIN, "send_text")
+    assert hass.services.has_service(DOMAIN, "set_sleep_timer")
+    assert hass.services.has_service(DOMAIN, "clear_sleep_timer")
 
 
 async def test_unload(hass: HomeAssistant, setup: AsyncMock, config_entry: MockConfigEntry) -> None:

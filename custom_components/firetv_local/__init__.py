@@ -3,11 +3,30 @@
 from __future__ import annotations
 
 from homeassistant.const import CONF_HOST, CONF_TOKEN, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.entity import Entity
+from homeassistant.helpers.entity_platform import async_get_platforms
+from homeassistant.helpers.service import entity_service_call
+from homeassistant.helpers.typing import ConfigType
+import voluptuous as vol
 
 from .api import FireTVClient
-from .const import CONF_WATCHDOG_PASSWORD, CONF_WATCHDOG_URL, DOMAIN, WATCHDOG_DEVICE
+from .const import (
+    ATTR_DURATION,
+    ATTR_ENTER,
+    ATTR_TEXT,
+    CONF_WATCHDOG_PASSWORD,
+    CONF_WATCHDOG_URL,
+    DOMAIN,
+    SERVICE_CLEAR_SLEEP_TIMER,
+    SERVICE_SEND_TEXT,
+    SERVICE_SET_SLEEP_TIMER,
+    SLEEP_TIMER_MAX,
+    SLEEP_TIMER_MIN,
+    WATCHDOG_DEVICE,
+)
 from .coordinator import FireTVConfigEntry, FireTVCoordinator, FireTVData, WatchdogCoordinator
 from .lan import async_get_mac
 from .sleep_timer import async_remove_store
@@ -23,7 +42,48 @@ PLATFORMS = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.TEXT,
 ]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+# The actions, each on one platform's entities: (platform, schema, the entity method)
+SERVICES = {
+    SERVICE_SEND_TEXT: (
+        Platform.REMOTE,
+        {vol.Required(ATTR_TEXT): cv.string, vol.Optional(ATTR_ENTER, default=False): cv.boolean},
+        "async_send_text",
+    ),
+    SERVICE_SET_SLEEP_TIMER: (
+        Platform.MEDIA_PLAYER,
+        {
+            vol.Required(ATTR_DURATION): vol.All(
+                cv.time_period, vol.Range(min=SLEEP_TIMER_MIN, max=SLEEP_TIMER_MAX)
+            )
+        },
+        "async_set_sleep_timer",
+    ),
+    SERVICE_CLEAR_SLEEP_TIMER: (Platform.MEDIA_PLAYER, {}, "async_clear_sleep_timer"),
+}
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Registers the actions, so they're there (and validated) whether or not a TV is set up yet."""
+    for name, (platform, fields, method) in SERVICES.items():
+
+        def entities(platform: Platform = platform) -> dict[str, Entity]:
+            return {
+                entity_id: entity
+                for p in async_get_platforms(hass, DOMAIN)
+                if p.domain == platform
+                for entity_id, entity in p.entities.items()
+            }
+
+        async def handle(call: ServiceCall, entities=entities, method: str = method) -> None:
+            await entity_service_call(hass, entities, method, call)
+
+        hass.services.async_register(DOMAIN, name, handle, schema=cv.make_entity_service_schema(fields))
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bool:
@@ -39,21 +99,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
         and hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, mac) is None
     ):
         hass.config_entries.async_update_entry(entry, unique_id=mac)
-    # After the first refresh, so a timer that ended during a restart knows whether the TV is on.
-    await tv.sleep_timer.async_load()
-    entry.async_on_unload(tv.sleep_timer.unload)
     watchdog = None
     if url := entry.options.get(CONF_WATCHDOG_URL):
         client = WatchdogClient(
             session, url, entry.options.get(CONF_WATCHDOG_PASSWORD, ""), WATCHDOG_DEVICE.format(host=host)
         )
         watchdog = WatchdogCoordinator(hass, entry, client)
-        await watchdog.async_refresh()  # the TV works without it, so a stopped watchdog doesn't block setup
         tv.watchdog = watchdog
-        tv.watchdog_updated()  # adds its apps to the list
         entry.async_on_unload(watchdog.async_add_listener(tv.watchdog_updated))
+        # The TV works without it, so a slow or stopped watchdog doesn't hold up the setup: its
+        # entities appear when its first answer comes.
+        tv.watchdog_first_refresh = entry.async_create_background_task(
+            hass, watchdog.async_refresh(), "watchdog first refresh"
+        )
     entry.runtime_data = FireTVData(tv, watchdog)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # After the platforms and the watchdog, so a timer that ended during a restart knows whether the
+    # TV is on.
+    await tv.sleep_timer.async_load()
+    entry.async_on_unload(tv.sleep_timer.unload)
     return True
 
 

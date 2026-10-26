@@ -11,6 +11,11 @@ from typing import Any
 
 import aiohttp
 
+# Seconds to wait for an answer. Reading the TV's apps or choices over ADB takes a few seconds, and
+# longer when it has just woken; the other requests only read or write a file.
+TIMEOUT = 10
+ADB_TIMEOUT = 60
+
 
 class WatchdogError(Exception):
     """The watchdog refused a request; the message says why."""
@@ -39,14 +44,15 @@ class WatchdogClient:
         self._headers = {"Authorization": f"Basic {token}"} if password else {}
         self.device = device  # ip:port, as in the watchdog's DEVICES
 
-    async def _post(self, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _post(
+        self, path: str, body: dict[str, Any] | None = None, wait: float = TIMEOUT
+    ) -> dict[str, Any]:
         try:
             async with self._session.post(
                 self._url + path,
                 json={"device": self.device, **(body or {})},
                 headers=self._headers,
-                # Reading the TV's apps over ADB takes a few seconds.
-                timeout=aiohttp.ClientTimeout(total=60),
+                timeout=aiohttp.ClientTimeout(total=wait),
             ) as res:
                 if res.status == 401:
                     raise WatchdogInvalidAuth("wrong password")
@@ -55,7 +61,13 @@ class WatchdogClient:
                     data = await res.json(content_type=None)
                 except ValueError:
                     data = None
-        except (aiohttp.ClientError, TimeoutError) as err:
+        except TimeoutError as err:
+            raise WatchdogCannotConnect("no answer in time") from err
+        except aiohttp.ClientConnectorError as err:
+            # Its text names the host and port; the OS's reason ("Connection refused") is enough.
+            reason = getattr(err.os_error, "strerror", None) or "connection failed"
+            raise WatchdogCannotConnect(reason) from err
+        except aiohttp.ClientError as err:
             raise WatchdogCannotConnect(str(err) or type(err).__name__) from err
         if not isinstance(data, dict):
             raise WatchdogError(f"unexpected reply (HTTP {status})")
@@ -67,7 +79,7 @@ class WatchdogClient:
 
     async def settings(self, choices: bool = True) -> dict[str, Any]:
         """{"settings": ..., "status": ..., "choices": ...}; choices read the TV over ADB, so ask rarely."""
-        return await self._post("/settings", {"choices": choices})
+        return await self._post("/settings", {"choices": choices}, ADB_TIMEOUT if choices else TIMEOUT)
 
     async def save(self, **fields: Any) -> dict[str, Any]:
         """Changes home_app, buttons, apps or remove; the watchdog applies them within seconds."""
@@ -80,7 +92,7 @@ class WatchdogClient:
     async def apps(self) -> list[dict[str, str]]:
         """The TV's launchable apps, read over ADB, so sideloaded apps and launchers' HDMI shortcuts
         are there too: [{"id": "<package>/<activity>", "name": ..., "icon": URL or ""}]."""
-        data = await self._post("/apps")
+        data = await self._post("/apps", wait=ADB_TIMEOUT)
         return [
             app
             for app in data.get("apps") or []

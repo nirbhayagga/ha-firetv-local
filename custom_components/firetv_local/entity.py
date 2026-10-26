@@ -87,6 +87,9 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
     async def _wake(self) -> None:
         await self._call(self.coordinator.wake())
 
+    async def _press(self, command: str, hold: float = 0) -> None:
+        await self._call(self.coordinator.press(command, hold))
+
 
 class WatchdogEntity(CoordinatorEntity[WatchdogCoordinator]):
     """A setting or health reading from the firetv-reclaim watchdog, on the same device as the TV."""
@@ -115,11 +118,19 @@ def setup_watchdog_platform(
     if watchdog is None:
         return
     known: set[str | None] = set()
+    seen: tuple[Any, ...] | None = None
 
     @callback
     def add_new() -> None:
+        nonlocal seen
         if not watchdog.data:
             return
+        # Only when what decides the entities (the choices, the settings' fields) has changed, not
+        # on every poll.
+        current = (watchdog.data.choices, frozenset(watchdog.data.settings))
+        if current == seen:
+            return
+        seen = current
         entities = [e for e in make(watchdog) if e.unique_id not in known]
         known.update(e.unique_id for e in entities)
         if entities:

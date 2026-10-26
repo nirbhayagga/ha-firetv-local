@@ -83,6 +83,35 @@ async def test_wakes_from_deep_sleep(
     send.assert_awaited_once_with(hass, MAC, HOST)
     sleep.assert_awaited_once_with(1)
     mock_client.wake.assert_awaited_once()
+    assert hass.states.get(MP).state == "on"  # right away, not at the next poll
+
+
+async def test_a_failed_wake_keeps_the_state(
+    hass: HomeAssistant, mock_client: AsyncMock, mac_entry: MockConfigEntry, send: AsyncMock
+) -> None:
+    mock_client.is_awake.return_value = False
+    await set_up(hass, mac_entry)
+    mock_client.is_awake.return_value = True  # it answers the packet, but its remote API won't start
+    mock_client.wake.side_effect = CannotConnect("no route")
+    with pytest.raises(HomeAssistantError, match="no route"):
+        await hass.services.async_call("media_player", "turn_on", {"entity_id": MP}, blocking=True)
+    assert hass.states.get(MP).state == "off"
+
+
+async def test_buttons_wake_from_deep_sleep(
+    hass: HomeAssistant, mock_client: AsyncMock, mac_entry: MockConfigEntry, send: AsyncMock
+) -> None:
+    """As the TV's own remote does: a button pressed while it's off the network turns it on first."""
+    mock_client.is_awake.return_value = False
+    await set_up(hass, mac_entry)
+    mock_client.is_awake.return_value = True
+    await hass.services.async_call(
+        "remote", "send_command", {"entity_id": "remote.living_room", "command": "home"}, blocking=True
+    )
+    send.assert_awaited_once_with(hass, MAC, HOST)
+    mock_client.wake.assert_awaited_once()
+    mock_client.press.assert_awaited_once_with("home")
+    assert hass.states.get(MP).state == "on"
 
 
 async def test_wakes_when_it_just_went_to_sleep(

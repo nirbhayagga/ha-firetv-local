@@ -13,7 +13,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, issue_registry as ir
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import App, CannotConnect, FireTVClient, FireTVError, InvalidAuth
@@ -33,7 +33,13 @@ from .const import (
 )
 from .lan import async_send_magic_packet
 from .sleep_timer import SleepTimer
-from .watchdog import WatchdogClient, WatchdogError
+from .watchdog import (
+    WatchdogCannotConnect,
+    WatchdogClient,
+    WatchdogError,
+    WatchdogInvalidAuth,
+    WatchdogUnknownDevice,
+)
 
 
 @dataclass
@@ -88,6 +94,7 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         super().__init__(hass, LOGGER, config_entry=entry, name=DOMAIN, update_interval=SCAN_INTERVAL)
         self.client = client
         self.watchdog: WatchdogCoordinator | None = None  # set when the options have its address
+        self.watchdog_first_refresh: asyncio.Task[None] | None = None  # runs while the TV sets up
         self.assumed_on = True
         self._commanded_at = 0.0  # when Home Assistant last turned the TV on or off (time.time())
         self.amazon_apps: list[App] = []
@@ -124,13 +131,14 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         return status
 
     def app_name(self, package: str | None) -> str | None:
-        """The source name for a package, if it's in the list."""
+        """The source name for a package, if it's in the list. A launcher's HDMI shortcuts share its
+        package, so its own name wins over them."""
         if not package or not self.data:
             return None
-        for name, target in self.data.apps.items():
-            if target.split("/")[0] == package:
-                return name
-        return None
+        names = [name for name, target in self.data.apps.items() if target.split("/")[0] == package]
+        if not names:
+            return None
+        return min(names, key=lambda name: (name.startswith("HDMI"), "/" in self.data.apps[name]))
 
     @property
     def sw_version(self) -> str | None:
@@ -167,6 +175,10 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         """Passes a new watchdog reading on to the TV's entities: its app list, and the live state."""
         if self.data is not None:
             self.data = replace(self.data, apps=self._app_names(), icons=self._icons())
+        # When the readings stop (the watchdog goes down, or another computer takes the TV's ADB
+        # connection), the state falls back to the last one read, not to a guess from before them.
+        if (live := self.live_state()) is not None:
+            self.assumed_on = live["screen"] != "off"
         self.async_update_listeners()
 
     async def _read_device(self) -> None:
@@ -184,8 +196,10 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
                 registry.async_update_device(device.id, sw_version=self.sw_version)
 
     async def sleep(self) -> None:
-        """Puts the TV to sleep, which also clears the sleep timer."""
-        await self.client.press("sleep")
+        """Puts the TV to sleep, which also clears the sleep timer. Nothing is sent when the watchdog
+        has just seen the screen off, as that would only start the remote API on a sleeping TV."""
+        if (live := self.live_state()) is None or live["screen"] != "off":
+            await self.client.press("sleep")
         self.assumed_on = False
         self._commanded_at = time.time()
         self.sleep_timer.clear()
@@ -199,20 +213,47 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
     async def wake(self) -> None:
         """Turns the TV on. From deep sleep, when it's off the network, that takes a Wake-on-LAN
         packet, so the MAC address has to be known."""
-        woken = False
-        if self.mac and self.data is not None and not self.data.reachable:
-            await self._wake_on_lan()
-            woken = True
-        try:
-            await self.client.wake()
-        except CannotConnect:
-            if not self.mac or woken:
-                raise
-            await self._wake_on_lan()
-            await self.client.wake()
+        was_reachable = self.data is None or self.data.reachable
+        was_on = self.assumed_on
+        # Shown as on from the start: waking from deep sleep takes a while, and a second turn-on
+        # (or power) sent meanwhile would otherwise wake it again instead of toggling.
         self.assumed_on = True
         self._commanded_at = time.time()
+        self._set_reachable(True)
+        try:
+            woken = False
+            if self.mac and not was_reachable:
+                await self._wake_on_lan()
+                woken = True
+            try:
+                await self.client.wake()
+            except CannotConnect:
+                if not self.mac or woken:
+                    raise
+                await self._wake_on_lan()
+                await self.client.wake()
+        except CannotConnect:
+            self.assumed_on = was_on
+            self._set_reachable(was_reachable)
+            raise
+        self._commanded_at = time.time()
         self.async_update_listeners()
+
+    @callback
+    def _set_reachable(self, reachable: bool) -> None:
+        if self.data is not None and self.data.reachable != reachable:
+            self.data = replace(self.data, reachable=reachable)
+        self.async_update_listeners()
+
+    async def press(self, command: str, hold: float = 0) -> None:
+        """Presses a remote button. A TV in deep sleep is off the network, so it's woken first (with
+        Wake-on-LAN), as its own remote's buttons do."""
+        if self.data is not None and not self.data.reachable and self.mac:
+            await self.wake()
+        if hold:
+            await self.client.press(command, hold)
+        else:
+            await self.client.press(command)
 
     async def _wake_on_lan(self) -> None:
         """Sends the packet and waits until the TV answers, or for WAKE_ON_LAN_TIMEOUT."""
@@ -234,6 +275,10 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 
     async def _sleep_timer_ended(self) -> None:
         """Puts the TV to sleep, unless it's already off. No one's waiting on it, so errors are logged."""
+        if self.watchdog is not None and self.watchdog.data is None and self.watchdog_first_refresh:
+            # A timer that ended during a restart: let the watchdog say whether the TV is on first.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self.watchdog_first_refresh)
         if not self.is_on:
             return
         try:
@@ -297,13 +342,29 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
         self._choices: dict[str, Any] = {}
         self._apps: list[dict[str, str]] = []
         self._choices_due = 0.0
+        # Fields saved since the last poll began, and when: a poll that was already running when
+        # they were saved brings back their old values, so they're kept on top of it.
+        self._saved: dict[str, Any] = {}
+        self._saved_at = 0.0
 
     async def _async_update_data(self) -> WatchdogState:
-        with_choices = time.monotonic() >= self._choices_due
+        started = time.monotonic()
+        with_choices = started >= self._choices_due
         try:
             data = await self.client.settings(choices=with_choices)
         except WatchdogError as err:
-            raise UpdateFailed(f"Watchdog: {err}") from err
+            self._issues(err)
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="watchdog_update_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        self._issues(None)
+        settings = data.get("settings") or {}
+        if started < self._saved_at:
+            settings = {**settings, **self._saved}
+        else:
+            self._saved = {}
         if with_choices:
             choices = data.get("choices") or {}
             complete = bool(choices.get("device"))  # False: the TV was asleep, so no installed apps
@@ -314,13 +375,38 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
                     self._apps = await self.client.apps() or self._apps
             wait = CHOICES_REFRESH if complete else CHOICES_RETRY
             self._choices_due = time.monotonic() + wait.total_seconds()
-        return WatchdogState(data.get("settings") or {}, data.get("status"), self._choices, self._apps)
+        return WatchdogState(settings, data.get("status"), self._choices, self._apps)
+
+    @callback
+    def _issues(self, error: WatchdogError | None) -> None:
+        """A repair notice while the watchdog doesn't know the TV (e.g. its address changed) or the
+        password is wrong: a poll can't fix either, so they'd otherwise only show in the log."""
+        entry = self.config_entry
+        for key, kind in (
+            ("watchdog_unknown_device", WatchdogUnknownDevice),
+            ("watchdog_invalid_auth", WatchdogInvalidAuth),
+        ):
+            issue_id = f"{key}_{entry.entry_id}"
+            if isinstance(error, kind):
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    issue_id,
+                    is_fixable=False,
+                    severity=ir.IssueSeverity.ERROR,
+                    translation_key=key,
+                    translation_placeholders={"title": entry.title, "device": self.client.device},
+                )
+            else:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
     async def save(self, **fields: Any) -> None:
         """Changes settings through the watchdog, which applies them within seconds."""
         await self._run(self.client.save(**fields))
         if "buttons" in fields:  # the watchdog drops buttons set back to stock
             fields["buttons"] = {key: target for key, target in fields["buttons"].items() if target}
+        self._saved.update(fields)
+        self._saved_at = time.monotonic()
         # Shown right away, so a second change made before the next poll builds on this one.
         self.async_set_updated_data(replace(self.data, settings={**self.data.settings, **fields}))
 
@@ -335,8 +421,16 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
         try:
             return await call
         except WatchdogError as err:
+            if isinstance(err, WatchdogCannotConnect):
+                key = "watchdog_cannot_connect"
+            elif isinstance(err, WatchdogInvalidAuth):
+                key = "watchdog_invalid_auth"
+            elif isinstance(err, WatchdogUnknownDevice):
+                key = "watchdog_unknown_device"
+            else:
+                key = "watchdog_failed"
             raise HomeAssistantError(
                 translation_domain=DOMAIN,
-                translation_key="watchdog_failed",
-                translation_placeholders={"error": str(err)},
+                translation_key=key,
+                translation_placeholders={"error": str(err), "device": self.client.device},
             ) from err
