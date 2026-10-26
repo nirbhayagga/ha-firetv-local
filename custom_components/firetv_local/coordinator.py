@@ -12,6 +12,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import App, CannotConnect, FireTVClient, FireTVError, InvalidAuth
@@ -81,10 +82,24 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         self.amazon_apps: list[App] = []
         # None until the list is read; time.monotonic() counts from boot, so 0 isn't long ago.
         self._apps_fetched: float | None = None
+        # Read along with the app list; empty until the device answers.
+        self.status: dict[str, Any] = {}
+        self.properties: dict[str, Any] = {}
 
     @property
     def is_on(self) -> bool:
         return self.data is not None and self.data.reachable and self.assumed_on
+
+    @property
+    def sw_version(self) -> str | None:
+        """The Fire OS build number."""
+        version = self.status.get("osVersion")
+        return version if isinstance(version, str) and version else None
+
+    @property
+    def volume_supported(self) -> bool:
+        """False only when the device says so; anything else, including no answer, keeps volume."""
+        return self.properties.get("volumeSupport") != "NotSupported"
 
     async def _async_update_data(self) -> FireTVState:
         reachable = await self.client.is_awake()
@@ -99,9 +114,25 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
                 pass  # the API isn't running; the next command starts it
             except FireTVError as err:
                 LOGGER.debug("Couldn't read the app list: %s", err)
+            else:
+                await self._read_device()
         if not reachable:
             self.assumed_on = True  # it comes back on by itself, e.g. from the remote
         return FireTVState(reachable, self._app_names())
+
+    async def _read_device(self) -> None:
+        """Reads the Fire OS build for the device page, and what the device supports. Neither is
+        needed, so an error or an empty reply keeps what was read before."""
+        try:
+            self.status = await self.client.status(wake=False) or self.status
+            self.properties = await self.client.properties(wake=False) or self.properties
+        except FireTVError as err:
+            LOGGER.debug("Couldn't read the device's status or properties: %s", err)
+        # Until the entities add the device, they pass the version themselves (FireTVEntity).
+        registry = dr.async_get(self.hass)
+        for device in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
+            if self.sw_version and device.sw_version != self.sw_version:
+                registry.async_update_device(device.id, sw_version=self.sw_version)
 
     def _app_names(self) -> dict[str, str]:
         hidden = set(self.config_entry.options.get(CONF_HIDDEN_APPS, []))

@@ -16,6 +16,9 @@ from .entity import FireTVEntity
 
 PARALLEL_UPDATES = 1
 
+# Dropped when the device says it can't change the volume, e.g. a stick plugged into a monitor.
+VOLUME_FEATURES = MediaPlayerEntityFeature.VOLUME_STEP
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: FireTVConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
@@ -39,6 +42,12 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
 
     def __init__(self, coordinator: FireTVCoordinator) -> None:
         super().__init__(coordinator, "media_player")
+
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        if self.coordinator.volume_supported:
+            return self._attr_supported_features
+        return self._attr_supported_features & ~VOLUME_FEATURES
 
     @property
     def state(self) -> MediaPlayerState:

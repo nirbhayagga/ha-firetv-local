@@ -96,6 +96,17 @@ async def test_apps(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -
     ]
 
 
+async def test_status_and_properties(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -> None:
+    status = {"osVersion": "0033018557316", "platformType": "android", "turnstileVersion": "0.1.147068"}
+    aioclient_mock.get(f"{API}/v1/FireTV/status", json=status)
+    aioclient_mock.get(f"{API}/v1/FireTV/properties", json={"volumeSupport": "NotSupported"})
+    assert await client.status() == status
+    assert await client.properties() == {"volumeSupport": "NotSupported"}
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{API}/v1/FireTV/properties", text="OK")
+    assert await client.properties() == {}  # anything but an object is ignored
+
+
 async def test_starts_the_api_only_when_asked(
     client: FireTVClient, aioclient_mock: AiohttpClientMocker
 ) -> None:

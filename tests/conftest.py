@@ -33,7 +33,12 @@ def mock_client() -> Generator[AsyncMock]:
             App("org.jellyfin.androidtv", "Jellyfin", None),
         ]
         client.verify_pin.return_value = "new-token"
-        client.status.return_value = {"osVersion": "Fire OS 6.7.1.1"}
+        client.status.return_value = {
+            "osVersion": "0033018557316",
+            "platformType": "android",
+            "turnstileVersion": "0.1.147068",
+        }
+        client.properties.return_value = {"volumeSupport": "MaybeSupported", "powerSupport": "MaybeSupported"}
         client.keyboard.return_value = {"state": "text", "text": ""}
         yield client
 

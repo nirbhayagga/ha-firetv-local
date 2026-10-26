@@ -33,6 +33,8 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
             manufacturer="Amazon",
             model="Fire TV",
         )
+        if coordinator.sw_version:  # left out when unknown, so it doesn't clear one read earlier
+            self._attr_device_info["sw_version"] = coordinator.sw_version
         self._host = entry.data[CONF_HOST]
 
     def _package(self, app: str) -> str:

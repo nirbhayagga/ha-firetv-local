@@ -183,8 +183,17 @@ class FireTVClient:
         return token
 
     async def status(self, wake: bool = True) -> dict[str, Any]:
-        """{"osVersion": ..., "turnstileVersion": ...}"""
-        return await self.request("GET", "/v1/FireTV/status", wake=wake) or {}
+        """{"osVersion": the Fire OS build number, e.g. "0033018557316", "platformType": "android",
+        "turnstileVersion": the remote API's version}"""
+        reply = await self.request("GET", "/v1/FireTV/status", wake=wake)
+        return reply if isinstance(reply, dict) else {}
+
+    async def properties(self, wake: bool = True) -> dict[str, Any]:
+        """What the device says it supports, e.g. {"volumeSupport": "NotSupported" | "MaybeSupported" |
+        "Supported", "powerSupport": ..., "platformType": "android"}. Seen on Fire OS 7 and 8 sticks;
+        unverified on Fire OS 6."""
+        reply = await self.request("GET", "/v1/FireTV/properties", wake=wake)
+        return reply if isinstance(reply, dict) else {}
 
     async def press(self, command: str) -> None:
         """Presses a remote button from COMMANDS."""

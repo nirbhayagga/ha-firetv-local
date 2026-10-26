@@ -3,26 +3,31 @@
 from unittest.mock import AsyncMock, call, patch
 
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.components.media_player import DOMAIN as MP_DOMAIN
+from homeassistant.components.media_player import DOMAIN as MP_DOMAIN, MediaPlayerEntityFeature
 from homeassistant.components.remote import DOMAIN as REMOTE_DOMAIN
 from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.firetv_local.api import CannotConnect, InvalidAuth
+from custom_components.firetv_local.api import CannotConnect, FireTVError, InvalidAuth
 from custom_components.firetv_local.const import DOMAIN, SCAN_INTERVAL
 
 MP = "media_player.living_room"
 REMOTE = "remote.living_room"
 
 
+async def set_up(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
 @pytest.fixture
 async def setup(hass: HomeAssistant, mock_client: AsyncMock, config_entry: MockConfigEntry) -> AsyncMock:
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, config_entry)
     return mock_client
 
 
@@ -41,10 +46,59 @@ async def test_apps_are_read_right_after_boot(
     # time.monotonic() counts from boot, so on a host that just started it's below APPS_REFRESH.
     with patch("custom_components.firetv_local.coordinator.time") as clock:
         clock.monotonic.return_value = 5.0
-        config_entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+        await set_up(hass, config_entry)
     assert hass.states.get(MP).attributes["source_list"] == ["Disney+", "Jellyfin"]
+
+
+async def test_device_info(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    mock_client.apps.side_effect = CannotConnect("the remote API isn't running")
+    await set_up(hass, config_entry)
+    [device] = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert (device.manufacturer, device.model, device.sw_version) == ("Amazon", "Fire TV", None)
+    mock_client.status.assert_not_awaited()  # read along with the app list
+
+    mock_client.apps.side_effect = None
+    freezer.tick(SCAN_INTERVAL)
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    mock_client.status.assert_awaited_once_with(wake=False)
+    mock_client.properties.assert_awaited_once_with(wake=False)
+    assert device_registry.async_get(device.id).sw_version == "0033018557316"
+
+
+@pytest.mark.parametrize(
+    ("properties", "volume"),
+    [
+        ({"volumeSupport": "NotSupported", "powerSupport": "NotSupported"}, False),
+        ({"volumeSupport": "MaybeSupported"}, True),
+        ({}, True),
+        (FireTVError("404: Not Found"), True),  # unverified on Fire OS 6
+    ],
+)
+async def test_volume_support(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    config_entry: MockConfigEntry,
+    device_registry: dr.DeviceRegistry,
+    properties: dict | Exception,
+    volume: bool,
+) -> None:
+    if isinstance(properties, Exception):
+        mock_client.properties.side_effect = properties
+    else:
+        mock_client.properties.return_value = properties
+    await set_up(hass, config_entry)
+    features = hass.states.get(MP).attributes["supported_features"]
+    assert bool(features & MediaPlayerEntityFeature.VOLUME_STEP) is volume
+    assert features & MediaPlayerEntityFeature.SELECT_SOURCE
+    [device] = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
+    assert device.sw_version == "0033018557316"
 
 
 async def test_power_is_assumed(hass: HomeAssistant, setup: AsyncMock) -> None:
