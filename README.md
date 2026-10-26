@@ -228,3 +228,9 @@ Part of [firetv-reclaim](https://github.com/nirbhayagga/firetv-reclaim), which d
 pip install -r requirements_test.txt
 pytest
 ```
+
+Releases are `v*` tags matching `version` in `manifest.json`; the tag's section of [CHANGELOG.md](CHANGELOG.md) becomes the release notes.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

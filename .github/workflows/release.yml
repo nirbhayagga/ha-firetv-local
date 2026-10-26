@@ -1,0 +1,29 @@
+name: Release
+
+# Publishes a GitHub release for a v* tag, which HACS offers as an update, with that version's section
+# of CHANGELOG.md as its notes. The tag has to match the version in manifest.json.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag matches manifest.json
+        run: |
+          version=$(jq -r .version custom_components/firetv_local/manifest.json)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::Tag $GITHUB_REF_NAME, but manifest.json has $version"; exit 1; }
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## / { p = $2 == v; next } p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"; exit 1; }
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          prerelease: ${{ contains(github.ref_name, '-') }}
