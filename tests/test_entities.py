@@ -174,6 +174,67 @@ async def test_hold_secs(hass: HomeAssistant, setup: AsyncMock) -> None:
     assert setup.press.await_args_list == [call("down", 1.5), call("home", 1.5)]
 
 
+async def send(hass: HomeAssistant, command: str | list[str]) -> None:
+    await hass.services.async_call(
+        REMOTE_DOMAIN,
+        "send_command",
+        {"entity_id": REMOTE, "command": command, "delay_secs": 0},
+        blocking=True,
+    )
+
+
+async def test_androidtv_commands(hass: HomeAssistant, setup: AsyncMock) -> None:
+    # universal-remote-card's Fire TV layout sends androidtv's key names.
+    await send(hass, ["UP", "DOWN", "LEFT", "RIGHT", "CENTER", "BACK", "HOME", "MENU"])
+    await send(hass, ["VOLUME_UP", "VOLUME_DOWN", "MUTE", "PLAY_PAUSE", "PAUSE"])
+    assert setup.press.await_args_list == [
+        call(c)
+        for c in ("up", "down", "left", "right", "select", "back", "home", "menu")
+        + ("volume_up", "volume_down", "mute", "play_pause", "pause")
+    ]
+
+    await send(hass, "POWER")  # follows the assumed state
+    setup.press.assert_awaited_with("sleep")
+    assert hass.states.get(REMOTE).state == STATE_OFF
+    await send(hass, "POWER")
+    setup.wake.assert_awaited_once()
+    assert hass.states.get(REMOTE).state == STATE_ON
+    await send(hass, "SLEEP")
+    assert hass.states.get(REMOTE).state == STATE_OFF
+    await send(hass, "WAKEUP")
+    assert hass.states.get(REMOTE).state == STATE_ON
+
+    setup.press.reset_mock()
+    with pytest.raises(ServiceValidationError, match="SETTINGS"):  # nothing it can't already do
+        await send(hass, ["UP", "SETTINGS"])
+    setup.press.assert_not_awaited()
+
+
+async def test_androidtv_keyboard(hass: HomeAssistant, setup: AsyncMock) -> None:
+    # What universal-remote-card's keyboard sends: text adds to the text box, 67 deletes, 66 is Enter.
+    setup.keyboard.return_value = {"state": "text", "text": "the be"}
+    await send(hass, 'input text "ar"')
+    setup.set_text.assert_awaited_with("the bear")
+    await send(hass, 'input text "say \\"hi\\" 👋"')  # Firemote escapes quotes
+    setup.set_text.assert_awaited_with('the besay "hi" 👋')
+    await send(hass, "input keyevent 67")
+    setup.set_text.assert_awaited_with("the b")
+    setup.keyboard.return_value = {"state": "visible", "text": None}
+    await send(hass, "input text x")
+    setup.set_text.assert_awaited_with("x")
+
+    await send(hass, "input keyevent 66")  # the keyboard's Next/Go key
+    setup.press.assert_awaited_with("play_pause")
+    setup.keyboard.return_value = {"state": "hidden"}
+    await send(hass, "ENTER")  # no text box: OK
+    setup.press.assert_awaited_with("select")
+    for command in ('input text "x"', "input keyevent 67"):
+        with pytest.raises(ServiceValidationError):
+            await send(hass, command)
+    with pytest.raises(ServiceValidationError):  # global search needs ADB
+        await send(hass, 'am start -a "android.search.action.GLOBAL_SEARCH" --es query "x"')
+
+
 async def test_send_text(hass: HomeAssistant, setup: AsyncMock) -> None:
     await hass.services.async_call(
         DOMAIN, "send_text", {"entity_id": REMOTE, "text": "héllo 👋", "enter": True}, blocking=True

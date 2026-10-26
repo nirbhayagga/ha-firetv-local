@@ -111,7 +111,7 @@
       "message": "No app named {app}. Use a name from the list or a package name."
     },
     "unknown_command": {
-      "message": "Unknown command {command}. Known commands: {commands}"
+      "message": "Unknown command {command}. Known commands: {commands}, and androidtv's names such as UP, CENTER or input text \"…\"."
     },
     "no_text_box": {
       "message": "No text box is open on the Fire TV."
