@@ -188,16 +188,15 @@ class FireTVClient:
         return token
 
     async def status(self, wake: bool = True) -> dict[str, Any]:
-        """{"osVersion": the Fire OS build number, e.g. "0033018557316", "platformType": "android",
-        "turnstileVersion": the remote API's version}"""
+        """{"osVersion": e.g. "Fire OS 6.7.1.1 (NS6711/5865)" on a Fire OS 6 TV, a build number such as
+        "0033018557316" on newer devices, "turnstileVersion": the remote API's version}"""
         reply = await self.request("GET", "/v1/FireTV/status", wake=wake)
         return reply if isinstance(reply, dict) else {}
 
-    async def properties(self, wake: bool = True) -> dict[str, Any]:
-        """What the device says it supports, e.g. {"volumeSupport": "NotSupported" | "MaybeSupported" |
-        "Supported", "powerSupport": ..., "platformType": "android"}. Seen on Fire OS 7 and 8 sticks;
-        unverified on Fire OS 6."""
-        reply = await self.request("GET", "/v1/FireTV/properties", wake=wake)
+    async def capabilities(self, wake: bool = True) -> dict[str, Any]:
+        """What the device supports, e.g. {"isVolumeControlsSupported": true} on a Fire OS 6 TV.
+        (/v1/FireTV/properties, which other clients read, doesn't exist there.)"""
+        reply = await self.request("GET", "/v1/FireTV", wake=wake)
         return reply if isinstance(reply, dict) else {}
 
     async def press(self, command: str, hold: float = 0) -> None:

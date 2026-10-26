@@ -86,7 +86,7 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         self._apps_fetched: float | None = None
         # Read along with the app list; empty until the device answers.
         self.status: dict[str, Any] = {}
-        self.properties: dict[str, Any] = {}
+        self.capabilities: dict[str, Any] = {}
         self.sleep_timer = SleepTimer(
             hass, entry.entry_id, self._sleep_timer_ended, self.async_update_listeners
         )
@@ -97,14 +97,14 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
 
     @property
     def sw_version(self) -> str | None:
-        """The Fire OS build number."""
+        """The Fire OS version, e.g. "Fire OS 6.7.1.1 (NS6711/5865)"."""
         version = self.status.get("osVersion")
         return version if isinstance(version, str) and version else None
 
     @property
     def volume_supported(self) -> bool:
         """False only when the device says so; anything else, including no answer, keeps volume."""
-        return self.properties.get("volumeSupport") != "NotSupported"
+        return self.capabilities.get("isVolumeControlsSupported") is not False
 
     async def _async_update_data(self) -> FireTVState:
         reachable = await self.client.is_awake()
@@ -131,9 +131,9 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         needed, so an error or an empty reply keeps what was read before."""
         try:
             self.status = await self.client.status(wake=False) or self.status
-            self.properties = await self.client.properties(wake=False) or self.properties
+            self.capabilities = await self.client.capabilities(wake=False) or self.capabilities
         except FireTVError as err:
-            LOGGER.debug("Couldn't read the device's status or properties: %s", err)
+            LOGGER.debug("Couldn't read the device's status or capabilities: %s", err)
         # Until the entities add the device, they pass the version themselves (FireTVEntity).
         registry = dr.async_get(self.hass)
         for device in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):

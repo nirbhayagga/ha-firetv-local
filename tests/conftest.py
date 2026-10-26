@@ -34,11 +34,10 @@ def mock_client() -> Generator[AsyncMock]:
         ]
         client.verify_pin.return_value = "new-token"
         client.status.return_value = {
-            "osVersion": "0033018557316",
-            "platformType": "android",
-            "turnstileVersion": "0.1.147068",
+            "osVersion": "Fire OS 6.7.1.1 (NS6711/5865)",
+            "turnstileVersion": "125037410",
         }
-        client.properties.return_value = {"volumeSupport": "MaybeSupported", "powerSupport": "MaybeSupported"}
+        client.capabilities.return_value = {"isVolumeControlsSupported": True}
         client.keyboard.return_value = {"state": "text", "text": ""}
         yield client
 

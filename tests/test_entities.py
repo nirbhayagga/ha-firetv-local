@@ -69,17 +69,17 @@ async def test_device_info(
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     mock_client.status.assert_awaited_once_with(wake=False)
-    mock_client.properties.assert_awaited_once_with(wake=False)
-    assert device_registry.async_get(device.id).sw_version == "0033018557316"
+    mock_client.capabilities.assert_awaited_once_with(wake=False)
+    assert device_registry.async_get(device.id).sw_version == "Fire OS 6.7.1.1 (NS6711/5865)"
 
 
 @pytest.mark.parametrize(
-    ("properties", "volume"),
+    ("capabilities", "volume"),
     [
-        ({"volumeSupport": "NotSupported", "powerSupport": "NotSupported"}, False),
-        ({"volumeSupport": "MaybeSupported"}, True),
+        ({"isVolumeControlsSupported": False}, False),
+        ({"isVolumeControlsSupported": True}, True),
         ({}, True),
-        (FireTVError("404: Not Found"), True),  # unverified on Fire OS 6
+        (FireTVError("404: Not Found"), True),
     ],
 )
 async def test_volume_support(
@@ -87,20 +87,20 @@ async def test_volume_support(
     mock_client: AsyncMock,
     config_entry: MockConfigEntry,
     device_registry: dr.DeviceRegistry,
-    properties: dict | Exception,
+    capabilities: dict | Exception,
     volume: bool,
 ) -> None:
-    if isinstance(properties, Exception):
-        mock_client.properties.side_effect = properties
+    if isinstance(capabilities, Exception):
+        mock_client.capabilities.side_effect = capabilities
     else:
-        mock_client.properties.return_value = properties
+        mock_client.capabilities.return_value = capabilities
     await set_up(hass, config_entry)
     features = hass.states.get(MP).attributes["supported_features"]
     assert bool(features & MediaPlayerEntityFeature.VOLUME_STEP) is volume
     assert bool(features & MediaPlayerEntityFeature.VOLUME_MUTE) is volume
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
     [device] = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
-    assert device.sw_version == "0033018557316"
+    assert device.sw_version == "Fire OS 6.7.1.1 (NS6711/5865)"
 
 
 async def test_power_is_assumed(hass: HomeAssistant, setup: AsyncMock) -> None:

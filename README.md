@@ -25,7 +25,7 @@ Give the Fire TV a fixed address in your router. If its address changes anyway, 
 | `select.<name>_sleep_timer` | starts the [sleep timer](#sleep-timer), or clears it with Off |
 | `sensor.<name>_sleep_timer_ends` | when the sleep timer puts the TV to sleep; unknown while it's off |
 
-The device page shows the Fire OS build number. A device that says it has no volume control gets no volume or mute buttons. Mute is a toggle: the Fire TV can't say whether it's muted, so the media player doesn't show it.
+The device page shows the Fire OS version. A device that says it has no volume control gets no volume or mute buttons. Mute is a toggle: the Fire TV can't say whether it's muted, so the media player doesn't show it.
 
 `remote.send_command` commands:
 
