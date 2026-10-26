@@ -110,6 +110,9 @@
     "unknown_app": {
       "message": "No app named {app}. Use a name from the list or a package name."
     },
+    "unsupported_media_type": {
+      "message": "Only apps can be played, with media type app and an app name or package name, not {media_type}."
+    },
     "unknown_command": {
       "message": "Unknown command {command}. Known commands: {commands}, and androidtv's names such as UP, CENTER or input text \"…\"."
     },

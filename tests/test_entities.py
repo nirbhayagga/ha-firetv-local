@@ -11,6 +11,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
 from custom_components.firetv_local.api import CannotConnect, FireTVError, InvalidAuth
 from custom_components.firetv_local.const import DOMAIN, SCAN_INTERVAL
@@ -96,6 +97,7 @@ async def test_volume_support(
     await set_up(hass, config_entry)
     features = hass.states.get(MP).attributes["supported_features"]
     assert bool(features & MediaPlayerEntityFeature.VOLUME_STEP) is volume
+    assert bool(features & MediaPlayerEntityFeature.VOLUME_MUTE) is volume
     assert features & MediaPlayerEntityFeature.SELECT_SOURCE
     [device] = dr.async_entries_for_config_entry(device_registry, config_entry.entry_id)
     assert device.sw_version == "0033018557316"
@@ -143,6 +145,56 @@ async def test_media_player_commands(hass: HomeAssistant, setup: AsyncMock) -> N
         await hass.services.async_call(
             MP_DOMAIN, "select_source", {"entity_id": MP, "source": "Nope"}, blocking=True
         )
+
+
+async def test_mute(hass: HomeAssistant, setup: AsyncMock) -> None:
+    for muted in (True, True):  # a toggle: the TV can't say whether it's muted
+        await hass.services.async_call(
+            MP_DOMAIN, "volume_mute", {"entity_id": MP, "is_volume_muted": muted}, blocking=True
+        )
+    assert setup.press.await_args_list == [call("mute"), call("mute")]
+    assert "is_volume_muted" not in hass.states.get(MP).attributes
+
+
+async def test_play_media_opens_apps(hass: HomeAssistant, setup: AsyncMock) -> None:
+    for media_id, package in (("Jellyfin", "org.jellyfin.androidtv"), ("com.example.app", "com.example.app")):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            "play_media",
+            {"entity_id": MP, "media_content_type": "app", "media_content_id": media_id},
+            blocking=True,
+        )
+        setup.launch.assert_awaited_with(package)
+    with pytest.raises(ServiceValidationError, match="not url"):
+        await hass.services.async_call(
+            MP_DOMAIN,
+            "play_media",
+            {"entity_id": MP, "media_content_type": "url", "media_content_id": "https://example.com/a.mp4"},
+            blocking=True,
+        )
+
+
+async def test_browse_apps(hass: HomeAssistant, setup: AsyncMock, hass_ws_client: WebSocketGenerator) -> None:
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "media_player/browse_media", "entity_id": MP})
+    msg = await client.receive_json()
+    assert msg["success"]
+    apps = msg["result"]
+    assert (apps["title"], apps["media_content_type"], apps["can_expand"]) == ("Apps", "apps", True)
+    assert [(a["title"], a["media_content_id"], a["thumbnail"], a["can_play"]) for a in apps["children"]] == [
+        ("Disney+", "com.disney.disneyplus", "https://example.com/disney.png", True),
+        ("Jellyfin", "org.jellyfin.androidtv", None, True),
+    ]
+
+    await client.send_json_auto_id(
+        {
+            "type": "media_player/browse_media",
+            "entity_id": MP,
+            "media_content_type": "apps",
+            "media_content_id": "nope",
+        }
+    )
+    assert not (await client.receive_json())["success"]
 
 
 async def test_remote_commands(hass: HomeAssistant, setup: AsyncMock) -> None:

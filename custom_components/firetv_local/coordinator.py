@@ -63,6 +63,7 @@ class FireTVState:
 
     reachable: bool
     apps: dict[str, str]  # display name -> package
+    icons: dict[str, str]  # package -> icon URL, for the apps in Amazon's list
 
 
 class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
@@ -118,7 +119,8 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
                 await self._read_device()
         if not reachable:
             self.assumed_on = True  # it comes back on by itself, e.g. from the remote
-        return FireTVState(reachable, self._app_names())
+        icons = {a.package: a.icon for a in self.amazon_apps if a.icon}
+        return FireTVState(reachable, self._app_names(), icons)
 
     async def _read_device(self) -> None:
         """Reads the Fire OS build for the device page, and what the device supports. Neither is

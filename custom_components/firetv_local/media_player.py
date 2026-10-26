@@ -1,23 +1,32 @@
-"""Media player entity: power, volume, play/pause and apps as sources."""
+"""Media player entity: power, volume, play/pause, and apps as sources and in the media browser."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.media_player import (
+    BrowseError,
+    BrowseMedia,
+    MediaClass,
     MediaPlayerDeviceClass,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
+    MediaType,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import FireTVConfigEntry, FireTVCoordinator
 from .entity import FireTVEntity
 
 PARALLEL_UPDATES = 1
 
 # Dropped when the device says it can't change the volume, e.g. a stick plugged into a monitor.
-VOLUME_FEATURES = MediaPlayerEntityFeature.VOLUME_STEP
+VOLUME_FEATURES = MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_MUTE
+APPS = "apps"  # the media browser's only folder
 
 
 async def async_setup_entry(
@@ -35,9 +44,12 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
         MediaPlayerEntityFeature.TURN_ON
         | MediaPlayerEntityFeature.TURN_OFF
         | MediaPlayerEntityFeature.VOLUME_STEP
+        | MediaPlayerEntityFeature.VOLUME_MUTE
         | MediaPlayerEntityFeature.PLAY
         | MediaPlayerEntityFeature.PAUSE
         | MediaPlayerEntityFeature.SELECT_SOURCE
+        | MediaPlayerEntityFeature.PLAY_MEDIA
+        | MediaPlayerEntityFeature.BROWSE_MEDIA
     )
 
     def __init__(self, coordinator: FireTVCoordinator) -> None:
@@ -69,6 +81,10 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
     async def async_volume_down(self) -> None:
         await self._call(self.coordinator.client.press("volume_down"))
 
+    async def async_mute_volume(self, mute: bool) -> None:
+        # The API only has a toggle, and can't say whether it's muted, so is_volume_muted stays None.
+        await self._call(self.coordinator.client.press("mute"))
+
     async def async_media_play_pause(self) -> None:
         await self._call(self.coordinator.client.press("play_pause"))
 
@@ -81,3 +97,43 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
 
     async def async_select_source(self, source: str) -> None:
         await self._call(self.coordinator.client.launch(self._package(source)))
+
+    async def async_play_media(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
+        """Opens an app by name or package; media type app, as the Android TV Remote integration has it."""
+        if media_type != MediaType.APP:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="unsupported_media_type",
+                translation_placeholders={"media_type": str(media_type)},
+            )
+        await self._call(self.coordinator.client.launch(self._package(media_id)))
+
+    async def async_browse_media(
+        self, media_content_type: MediaType | str | None = None, media_content_id: str | None = None
+    ) -> BrowseMedia:
+        """The apps, as Roku lists them. The icons are on Amazon's servers, so they're linked directly."""
+        if media_content_id not in (None, "", APPS):
+            raise BrowseError(f"Media not found: {media_content_type} / {media_content_id}")
+        data = self.coordinator.data
+        apps = [
+            BrowseMedia(
+                media_class=MediaClass.APP,
+                media_content_id=package,
+                media_content_type=MediaType.APP,
+                title=name,
+                can_play=True,
+                can_expand=False,
+                thumbnail=data.icons.get(package),
+            )
+            for name, package in (data.apps.items() if data else ())
+        ]
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=APPS,
+            media_content_type=MediaType.APPS,
+            title="Apps",
+            can_play=False,
+            can_expand=True,
+            children=apps,
+            children_media_class=MediaClass.APP,
+        )
