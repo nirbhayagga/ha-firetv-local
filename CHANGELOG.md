@@ -14,5 +14,13 @@ First release.
   - sensors for the helper and the last boot;
   - the TV's real screen, app and playback state;
   - sideloaded apps and HDMI inputs as sources.
+- A text entity for the TV's open text box, and the remote's current activity from the watchdog.
+- Repair notices when the watchdog doesn't know the TV or refuses the password, an ADB connection sensor and an Update apps button.
 - Diagnostics, with the token and addresses redacted.
 - Tested on a Toshiba Fire TV Edition TV (Fire OS 6.7.1.1).
+
+Before the first release, these changed from the pre-release code (not a concern for new installs):
+
+- Select states are keys, not display text: `amazon_home` and `stock` on the Home and button selects, and `off` or a length such as `0:30:00` on the sleep timer. Automations written against `Amazon home`, `Stock`, `Off` or `30 minutes` need updating.
+- The config flow has no Name field; the device is called Fire TV until renamed.
+- The actions are registered when the integration loads, not per entity platform.

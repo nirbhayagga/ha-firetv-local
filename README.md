@@ -4,7 +4,7 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 
 - No Amazon account, cloud or internet connection: pairing is a PIN on the TV.
 - No ADB, so it doesn't take the device's single ADB slot from other tools.
-- Power, D-pad and media buttons (held down too), rewind and fast-forward, volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included).
+- Power, D-pad and media buttons (held down too), volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included). Rewind and fast-forward are sent too, but untested on Fire OS 6.
 - Found on the network by itself, and turned on from deep sleep with Wake-on-LAN.
 - Works with dashboard remotes: universal-remote-card's Fire TV layout and Firemote.
 
@@ -12,8 +12,10 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 
 1. In HACS, open the menu > Custom repositories, add `https://github.com/nirbhayagga/ha-firetv-local` as an Integration, and download **Fire TV Local**.
 2. Restart Home Assistant.
-3. A Fire TV that's on shows up under Settings > Devices & services > **Discovered**. Otherwise add it there with Add integration > **Fire TV Local** and its IP address.
+3. A Fire TV that's on shows up under Settings > Devices & services > **Discovered**. Otherwise add it there with Add integration > **Fire TV Local** and its IP address (a name that resolves to it works too; the address is what's kept).
 4. The TV shows a 4-digit PIN; enter it.
+
+The device is called Fire TV; rename it on its device page, as with any device.
 
 While pairing, Home Assistant reads the Fire TV's MAC address from its own ARP cache. That needs Home Assistant on the same network as the TV, which Docker's default bridge network isn't (use host networking). With the MAC address:
 
@@ -28,6 +30,7 @@ Without it, give the Fire TV a fixed address in your router, or use **Reconfigur
 |---|---|
 | `media_player.<name>` | on/off, volume up/down, mute, play/pause, pause, **source** or `play_media` to open an app, and browsing the apps |
 | `remote.<name>` | buttons with `remote.send_command`, apps as **activities**, on/off, and the `firetv_local.send_text` action |
+| `text.<name>_text_box` | the text box open on the TV: setting it types there, for dashboards |
 | `select.<name>_sleep_timer` | starts the [sleep timer](#sleep-timer), or clears it with Off |
 | `sensor.<name>_sleep_timer_ends` | when the sleep timer puts the TV to sleep; unknown while it's off |
 
@@ -101,7 +104,7 @@ data:
 
 ## Sleep timer
 
-Pick 15 to 120 minutes on `select.<name>_sleep_timer`, or set any length from 1 minute to 24 hours with an action (a length that isn't in the list joins it while it runs):
+Pick a length (`0:15:00` to `2:00:00`) on `select.<name>_sleep_timer`, or set any length from 1 minute to 24 hours with an action (a length that isn't in the list joins it while it runs):
 
 ```yaml
 action: firetv_local.set_sleep_timer
@@ -111,7 +114,7 @@ data:
   duration: "01:15:00"
 ```
 
-`firetv_local.clear_sleep_timer` cancels it, as does Off on the select. When the timer ends, the TV goes to sleep the same way as turning it off, unless it's already off. Turning the TV off from Home Assistant in any other way clears the timer.
+`firetv_local.clear_sleep_timer` cancels it, as does `off` on the select. When the timer ends, the TV goes to sleep the same way as turning it off, unless it's already off. Turning the TV off from Home Assistant in any other way clears the timer.
 
 It survives a Home Assistant restart. A timer that ended while Home Assistant was down puts the TV to sleep when it starts again, if it ended less than 5 minutes before; an older one is dropped.
 
@@ -157,21 +160,27 @@ The app list comes from Amazon. It leaves out apps not installed from the Appsto
 - **Hide these apps:** drop apps from the list.
 - **Extra apps:** add apps, one per line as `Name = package`, e.g. `Wholphin = com.github.damontecres.wholphin`.
 
+Clearing a field clears the setting.
+
 ## With the firetv-reclaim watchdog
 
 [firetv-reclaim](https://github.com/nirbhayagga/firetv-reclaim)'s watchdog runs on a server with ADB access to the TVs. It keeps a chosen launcher on the Home button and lets the remote's buttons open any app or HDMI input. Give the integration its address under **Configure** (e.g. `http://homelab:8080`, plus its `REMOTE_PASSWORD` if set), and the TV gets these settings:
 
 | Entity | What it does |
 |---|---|
-| `select.<name>_home_button` | what Home opens: an app, or Amazon's home screen |
-| `select.<name>_app_button_1` ... `_alexa_button`, `_live_tv_button` | what each remote button opens: an app, an HDMI input, or what it normally does |
+| `select.<name>_home_button` | what Home opens: an app by name, or `amazon_home` |
+| `select.<name>_app_button_1` ... `_alexa_button`, `_live_tv_button` | what each remote button opens: an app or HDMI input by name, or `stock` for what it normally does |
 | `switch.<name>_install_<app>` | apps from the catalog the watchdog installs; off uninstalls. Apps not on the TV start out disabled |
 | `switch.<name>_remove_<app>` | preinstalled apps the watchdog uninstalls; off puts them back |
 | `number.<name>_screensaver_delay` | minutes idle before the screensaver starts; with Aerial Views installed by the watchdog |
 | `number.<name>_screensaver_run_time` | seconds the screensaver plays before the TV sleeps, 0 for never; with Aerial Views installed |
 | `button.<name>_apply_settings_again` | applies everything again now |
-| `binary_sensor.<name>_home_and_buttons` | whether the helper behind the Home and button settings is running |
+| `button.<name>_update_apps` | installs newer releases of the apps the watchdog installed |
+| `binary_sensor.<name>_home_and_buttons` | whether the helper behind the Home and button settings is running; unknown when nothing is set to open |
+| `sensor.<name>_adb_connection` | whether the watchdog can reach the TV over ADB: connected, waiting for you to allow USB debugging on the TV, or held by another computer |
 | `sensor.<name>_last_boot` | when the TV last booted from scratch |
+
+The remote shows the app in front as its current activity. A repair notice appears under Settings when the watchdog doesn't know the TV (e.g. its address changed) or refuses the password. Changing the other options doesn't need the watchdog to be up; the address and password are checked when they change, and leaving the password empty keeps the saved one.
 
 Changes are saved in the watchdog's `firetv-<ip>.conf` for the TV, the same file its phone page edits, and applied within seconds. The TV has to be in the watchdog's `DEVICES`.
 
@@ -208,6 +217,10 @@ The tested Toshiba stays on the network for 6 minutes after it goes to sleep, th
 - **Pairing lost** (e.g. after a factory reset): Home Assistant asks to pair again; follow its notification.
 - **Reporting a problem:** attach the integration's diagnostics (the device page > Download diagnostics). The pairing token, addresses and the watchdog's password are left out.
 
+## Removal
+
+Delete the integration from Settings > Devices & services. That also deletes its saved sleep timer. The pairing stays on the TV; to drop it there, open the Fire TV's Settings > Controllers & Bluetooth Devices > Fire TV App and forget "Home Assistant".
+
 ## Tested
 
 | Device | Fire OS |
@@ -229,7 +242,9 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-Releases are `v*` tags matching `version` in `manifest.json`; the tag's section of [CHANGELOG.md](CHANGELOG.md) becomes the release notes.
+Releases are `v*` tags matching `version` in `manifest.json`; the tag's section of [CHANGELOG.md](CHANGELOG.md) becomes the release notes. CI runs the tests against the newest Home Assistant and the oldest one `hacs.json` allows.
+
+`brand/` holds the icon and logo in [home-assistant/brands](https://github.com/home-assistant/brands)' sizes; Home Assistant only shows them once they're submitted there under `custom_integrations/firetv_local`.
 
 ## License
 
