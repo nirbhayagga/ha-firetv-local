@@ -4,7 +4,8 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 
 - No Amazon account, cloud or internet connection: pairing is a PIN on the TV.
 - No ADB, so it doesn't take the device's single ADB slot from other tools.
-- Power, D-pad and media buttons, volume, opening apps, and typing into the TV's text boxes (any characters, emoji included).
+- Power, D-pad and media buttons (held down too), rewind and fast-forward, volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included).
+- Works with dashboard remotes: universal-remote-card's Fire TV layout and Firemote.
 
 ## Install
 
@@ -19,10 +20,21 @@ Give the Fire TV a fixed address in your router. If its address changes anyway, 
 
 | Entity | What it does |
 |---|---|
-| `media_player.<name>` | on/off, volume up/down, play/pause, pause, and **source** to open an app |
+| `media_player.<name>` | on/off, volume up/down, mute, play/pause, pause, **source** or `play_media` to open an app, and browsing the apps |
 | `remote.<name>` | buttons with `remote.send_command`, apps as **activities**, on/off, and the `firetv_local.send_text` action |
+| `select.<name>_sleep_timer` | starts the [sleep timer](#sleep-timer), or clears it with Off |
+| `sensor.<name>_sleep_timer_ends` | when the sleep timer puts the TV to sleep; unknown while it's off |
 
-`remote.send_command` commands: `up`, `down`, `left`, `right`, `select`, `back`, `home`, `menu`, `play_pause`, `pause`, `volume_up`, `volume_down`, `mute`, `guide`, `sleep`. It takes `num_repeats` and `delay_secs`.
+The device page shows the Fire OS build number. A device that says it has no volume control gets no volume or mute buttons. Mute is a toggle: the Fire TV can't say whether it's muted, so the media player doesn't show it.
+
+`remote.send_command` commands:
+
+- buttons: `up`, `down`, `left`, `right`, `select`, `back`, `home`, `menu`, `play_pause`, `pause`, `rewind`, `fast_forward`, `volume_up`, `volume_down`, `mute`, `guide`
+- `sleep` and `wake`, the same as turning the TV off and on; `power` turns it off if it's on and on if it's off, by the [assumed state](#power-state)
+- `enter`: the open text box's Next/Go key, or `select` when no text box is open
+- `backspace`: deletes the last character in the open text box
+
+It takes `num_repeats`, `delay_secs` and `hold_secs`. `hold_secs` keeps a button down that long, e.g. to scroll a list or keep fast-forwarding; it works for the D-pad, `select`, `menu`, the volume buttons, `rewind` and `fast_forward`, and the others are just pressed.
 
 ```yaml
 action: remote.send_command
@@ -31,6 +43,23 @@ target:
 data:
   command: [down, down, select]
 ```
+
+```yaml
+action: remote.send_command
+target:
+  entity_id: remote.living_room_tv
+data:
+  command: fast_forward
+  hold_secs: 3
+```
+
+It also takes the Android TV integration's command names, which dashboard remotes send:
+
+- `UP`, `DOWN`, `LEFT`, `RIGHT`, `CENTER`, `BACK`, `HOME`, `MENU`, `VOLUME_UP`, `VOLUME_DOWN`, `MUTE`, `PLAY_PAUSE`, `PAUSE`, `REWIND`, `FAST_FORWARD`, `ENTER`
+- `SLEEP` or `SUSPEND`, `WAKEUP` or `RESUME`, and `POWER`
+- ADB's `input text "..."`, which adds the text to the open text box; `input keyevent 67` (backspace) and `input keyevent 66` (Enter)
+
+Anything else, like `SETTINGS` or other ADB commands, fails with an error that lists the commands.
 
 Open an app by its name in the source list, or by package name:
 
@@ -42,6 +71,17 @@ data:
   source: org.jellyfin.androidtv
 ```
 
+`media_player.play_media` does the same with the media type `app`, and the media browser lists the apps with their icons:
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.living_room_tv
+data:
+  media_content_type: app
+  media_content_id: Jellyfin
+```
+
 Type into the text box that's open on the TV (it replaces what's there), and optionally press its Next/Go key:
 
 ```yaml
@@ -51,6 +91,57 @@ target:
 data:
   text: "the bear"
   enter: true
+```
+
+## Sleep timer
+
+Pick 15 to 120 minutes on `select.<name>_sleep_timer`, or set any length from 1 minute to 24 hours with an action (a length that isn't in the list joins it while it runs):
+
+```yaml
+action: firetv_local.set_sleep_timer
+target:
+  entity_id: media_player.living_room_tv
+data:
+  duration: "01:15:00"
+```
+
+`firetv_local.clear_sleep_timer` cancels it, as does Off on the select. When the timer ends, the TV goes to sleep the same way as turning it off, unless it's already off. Turning the TV off from Home Assistant in any other way clears the timer.
+
+It survives a Home Assistant restart. A timer that ended while Home Assistant was down puts the TV to sleep when it starts again, if it ended less than 5 minutes before; an older one is dropped.
+
+## Dashboard cards
+
+**[universal-remote-card](https://github.com/Nerwyn/universal-remote-card):** in the card's editor, set the platform to **Fire TV**, the remote to `remote.<name>` and the media player to `media_player.<name>`. Its buttons go through `remote.send_command` with the command names above, long presses with `hold_secs`, and its app shortcuts through `media_player.select_source`. Its keyboard sends ADB text commands, which work through the remote; if you set a separate keyboard entity, use the remote too, because with a media player the card calls `androidtv.adb_command`. Its search needs ADB, so it isn't supported.
+
+**[Firemote](https://github.com/PRProd/HA-Firemote)** expects the Android TV integration, so point its buttons at the remote with `button_overrides`:
+
+```yaml
+type: custom:firemote-card
+entity: media_player.living_room_tv
+device_family: amazon-fire
+device_type: fire_tv_4_series  # your model, from the card's editor
+button_overrides:
+  power-button:
+    action: remote.send_command
+    target:
+      entity_id: remote.living_room_tv
+    data:
+      command: power
+  up-button:
+    action: remote.send_command
+    target:
+      entity_id: remote.living_room_tv
+    data:
+      command: up
+  center-button:
+    action: remote.send_command
+    target:
+      entity_id: remote.living_room_tv
+    data:
+      command: select
+  # The same for down-button, left-button, right-button, back-button, home-button,
+  # hamburger-button (menu), playpause-button (play_pause), rewind-button (rewind),
+  # fastforward-button (fast_forward), volume-up-button, volume-down-button and mute-button.
 ```
 
 ## Options
