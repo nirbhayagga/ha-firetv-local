@@ -80,7 +80,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             }
 
         async def handle(call: ServiceCall, entities=entities, method: str = method) -> None:
-            await entity_service_call(hass, entities, method, call)
+            # The dict, not the function: Home Assistant 2025.9 doesn't take a callable here.
+            await entity_service_call(hass, entities(), method, call)
 
         hass.services.async_register(DOMAIN, name, handle, schema=cv.make_entity_service_schema(fields))
     return True
@@ -112,6 +113,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> bo
         tv.watchdog_first_refresh = entry.async_create_background_task(
             hass, watchdog.async_refresh(), "watchdog first refresh"
         )
+    else:
+        WatchdogCoordinator.clear_issues(hass, entry)
     entry.runtime_data = FireTVData(tv, watchdog)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # After the platforms and the watchdog, so a timer that ended during a restart knows whether the
@@ -126,4 +129,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> b
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: FireTVConfigEntry) -> None:
+    WatchdogCoordinator.clear_issues(hass, entry)
     await async_remove_store(hass, entry.entry_id)

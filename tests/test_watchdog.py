@@ -613,3 +613,35 @@ async def test_repair_notices(
         issues = {issue.issue_id for issue in issue_registry.issues.values()}
         assert issues == ({f"{key}_{entry_id}"} if key else set())
     assert hass.states.get("select.living_room_home_button").state == "Projectivy"
+
+
+async def test_repair_notices_go_with_the_watchdog(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    issue_registry: ir.IssueRegistry,
+) -> None:
+    mock_watchdog.settings.side_effect = WatchdogInvalidAuth("wrong password")
+    watchdog_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(watchdog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    issue_id = f"watchdog_invalid_auth_{watchdog_entry.entry_id}"
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is not None
+
+    result = await hass.config_entries.options.async_init(watchdog_entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})  # watchdog taken out
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert watchdog_entry.options == {}
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+
+    mock_watchdog.settings.side_effect = WatchdogUnknownDevice(HOST)
+    hass.config_entries.async_update_entry(watchdog_entry, options={CONF_WATCHDOG_URL: URL})
+    await hass.config_entries.async_reload(watchdog_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert issue_registry.async_get_issue(DOMAIN, f"watchdog_unknown_device_{watchdog_entry.entry_id}")
+    assert await hass.config_entries.async_remove(watchdog_entry.entry_id)
+    await hass.async_block_till_done()
+    assert (
+        issue_registry.async_get_issue(DOMAIN, f"watchdog_unknown_device_{watchdog_entry.entry_id}") is None
+    )

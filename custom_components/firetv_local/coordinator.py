@@ -237,6 +237,7 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
             self._set_reachable(was_reachable)
             raise
         self._commanded_at = time.time()
+        self._set_reachable(True)  # a poll that ran while the packet was on its way found it off
         self.async_update_listeners()
 
     @callback
@@ -378,15 +379,24 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
             self._choices_due = time.monotonic() + wait.total_seconds()
         return WatchdogState(settings, data.get("status"), self._choices, self._apps)
 
+    ISSUES = (
+        ("watchdog_unknown_device", WatchdogUnknownDevice),
+        ("watchdog_invalid_auth", WatchdogInvalidAuth),
+    )
+
+    @staticmethod
+    @callback
+    def clear_issues(hass: HomeAssistant, entry: ConfigEntry) -> None:
+        """Drops the entry's repair notices: the watchdog was taken out of its options, or the entry removed."""
+        for key, _ in WatchdogCoordinator.ISSUES:
+            ir.async_delete_issue(hass, DOMAIN, f"{key}_{entry.entry_id}")
+
     @callback
     def _issues(self, error: WatchdogError | None) -> None:
         """A repair notice while the watchdog doesn't know the TV (e.g. its address changed) or the
         password is wrong: a poll can't fix either, so they'd otherwise only show in the log."""
         entry = self.config_entry
-        for key, kind in (
-            ("watchdog_unknown_device", WatchdogUnknownDevice),
-            ("watchdog_invalid_auth", WatchdogInvalidAuth),
-        ):
+        for key, kind in self.ISSUES:
             issue_id = f"{key}_{entry.entry_id}"
             if isinstance(error, kind):
                 ir.async_create_issue(

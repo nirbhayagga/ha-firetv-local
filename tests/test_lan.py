@@ -1,5 +1,6 @@
 """Tests for the MAC address and Wake-on-LAN."""
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, call, patch
 
@@ -8,10 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.firetv_local.api import CannotConnect
-from custom_components.firetv_local.const import DOMAIN
+from custom_components.firetv_local.const import DOMAIN, SCAN_INTERVAL
 from custom_components.firetv_local.lan import _send, async_get_mac, magic_packet
 
 from .conftest import HOST, MAC
@@ -84,6 +85,31 @@ async def test_wakes_from_deep_sleep(
     sleep.assert_awaited_once_with(1)
     mock_client.wake.assert_awaited_once()
     assert hass.states.get(MP).state == "on"  # right away, not at the next poll
+
+
+async def test_a_poll_during_the_wake_does_not_turn_it_off(
+    hass: HomeAssistant, mock_client: AsyncMock, mac_entry: MockConfigEntry, send: AsyncMock, freezer
+) -> None:
+    mock_client.is_awake.return_value = False
+    await set_up(hass, mac_entry)
+    gate = asyncio.Event()
+    send.side_effect = lambda *args: gate.wait()
+    task = hass.async_create_task(
+        hass.services.async_call("media_player", "turn_on", {"entity_id": MP}, blocking=True)
+    )
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert hass.states.get(MP).state == "on"
+    freezer.tick(SCAN_INTERVAL)  # the scheduled poll runs while the packet is on its way
+    async_fire_time_changed(hass)
+    for _ in range(20):
+        await asyncio.sleep(0)
+    mock_client.is_awake.return_value = True
+    gate.set()
+    await task
+    await hass.async_block_till_done()
+    mock_client.wake.assert_awaited_once()
+    assert hass.states.get(MP).state == "on"
 
 
 async def test_a_failed_wake_keeps_the_state(
