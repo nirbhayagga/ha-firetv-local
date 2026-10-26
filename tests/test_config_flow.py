@@ -16,7 +16,7 @@ from custom_components.firetv_local.const import CONF_EXTRA_APPS, CONF_HIDDEN_AP
 
 from .conftest import HOST, MAC
 
-DHCP = DhcpServiceInfo(ip=HOST, hostname="amazon-46b3cb78d", macaddress=MAC.replace(":", ""))
+DHCP = DhcpServiceInfo(ip=HOST, hostname="amazon-a1b2c3d4e", macaddress=MAC.replace(":", ""))
 
 
 async def _start(hass: HomeAssistant) -> dict:

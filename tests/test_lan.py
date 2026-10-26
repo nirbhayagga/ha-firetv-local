@@ -50,7 +50,7 @@ async def test_arp_cache(hass: HomeAssistant, arp_cache: Path) -> None:
 def test_magic_packet() -> None:
     packet = magic_packet(MAC)
     assert packet[:6] == b"\xff" * 6
-    assert packet[6:] == bytes([0x98, 0x28, 0xA6, 0xC6, 0x51, 0xDD]) * 16
+    assert packet[6:] == bytes([0x02, 0x00, 0x00, 0x12, 0x34, 0x56]) * 16
     with patch("custom_components.firetv_local.lan.socket.socket") as sock:
         _send(MAC, HOST)
     sent = sock.return_value.__enter__.return_value.sendto

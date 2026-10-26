@@ -12,7 +12,7 @@ from custom_components.firetv_local.api import App
 from custom_components.firetv_local.const import DOMAIN
 
 HOST = "192.168.1.50"
-MAC = "98:28:a6:c6:51:dd"
+MAC = "02:00:00:12:34:56"
 ARP_HEADER = "IP address       HW type     Flags       HW address            Mask     Device\n"
 
 
