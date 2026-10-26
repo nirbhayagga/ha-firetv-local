@@ -5,16 +5,22 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 - No Amazon account, cloud or internet connection: pairing is a PIN on the TV.
 - No ADB, so it doesn't take the device's single ADB slot from other tools.
 - Power, D-pad and media buttons (held down too), rewind and fast-forward, volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included).
+- Found on the network by itself, and turned on from deep sleep with Wake-on-LAN.
 - Works with dashboard remotes: universal-remote-card's Fire TV layout and Firemote.
 
 ## Install
 
 1. In HACS, open the menu > Custom repositories, add `https://github.com/nirbhayagga/ha-firetv-local` as an Integration, and download **Fire TV Local**.
 2. Restart Home Assistant.
-3. Settings > Devices & services > Add integration > **Fire TV Local**.
-4. Enter the Fire TV's IP address. The TV shows a 4-digit PIN; enter it.
+3. A Fire TV that's on shows up under Settings > Devices & services > **Discovered**. Otherwise add it there with Add integration > **Fire TV Local** and its IP address.
+4. The TV shows a 4-digit PIN; enter it.
 
-Give the Fire TV a fixed address in your router. If its address changes anyway, use **Reconfigure** on the integration; the pairing is kept.
+While pairing, Home Assistant reads the Fire TV's MAC address from its own ARP cache. That needs Home Assistant on the same network as the TV, which Docker's default bridge network isn't (use host networking). With the MAC address:
+
+- a new address from the router is picked up when the Fire TV next asks for one
+- turning it on works from [deep sleep](#power-state)
+
+Without it, give the Fire TV a fixed address in your router, or use **Reconfigure** on the integration after it changes; the pairing is kept. Entries added before the MAC address was read get it the next time Home Assistant starts while the TV is on.
 
 ## Entities
 
@@ -146,7 +152,7 @@ button_overrides:
 
 ## Options
 
-The app list comes from Amazon. It leaves out apps not installed from the Appstore and can still list uninstalled ones. Under the integration's **Configure**:
+The app list comes from Amazon. It leaves out apps not installed from the Appstore and can still list uninstalled ones. With the [watchdog](#with-the-firetv-reclaim-watchdog), the TV's sideloaded apps and its launcher's HDMI inputs are added. Under the integration's **Configure**:
 
 - **Hide these apps:** drop apps from the list.
 - **Extra apps:** add apps, one per line as `Name = package`, e.g. `Wholphin = com.github.damontecres.wholphin`.
@@ -161,15 +167,30 @@ The app list comes from Amazon. It leaves out apps not installed from the Appsto
 | `select.<name>_app_button_1` ... `_alexa_button`, `_live_tv_button` | what each remote button opens: an app, an HDMI input, or what it normally does |
 | `switch.<name>_install_<app>` | apps from the catalog the watchdog installs; off uninstalls. Apps not on the TV start out disabled |
 | `switch.<name>_remove_<app>` | preinstalled apps the watchdog uninstalls; off puts them back |
+| `number.<name>_screensaver_delay` | minutes idle before the screensaver starts; with Aerial Views installed by the watchdog |
+| `number.<name>_screensaver_run_time` | seconds the screensaver plays before the TV sleeps, 0 for never; with Aerial Views installed |
 | `button.<name>_apply_settings_again` | applies everything again now |
 | `binary_sensor.<name>_home_and_buttons` | whether the helper behind the Home and button settings is running |
 | `sensor.<name>_last_boot` | when the TV last booted from scratch |
 
 Changes are saved in the watchdog's `firetv-<ip>.conf` for the TV, the same file its phone page edits, and applied within seconds. The TV has to be in the watchdog's `DEVICES`.
 
+The watchdog also gives the media player the TV's [real state](#power-state) and what's on, and adds the sideloaded apps and HDMI inputs to its sources, which it opens over ADB.
+
 ## Power state
 
-The Fire TV's API can't say whether the screen is on: a sleeping Fire TV stays on the network and keeps answering. So the state is assumed:
+With the [watchdog](#with-the-firetv-reclaim-watchdog), the media player shows what the watchdog last read over ADB, every 10 seconds:
+
+| State | When |
+|---|---|
+| off | the screen is off |
+| idle | the screensaver is on |
+| playing, paused | the app in front says so |
+| on | otherwise |
+
+It also shows the app in front as the source. For a few seconds after Home Assistant turns the TV on or off, and when the watchdog's reading is over a minute old, it falls back to the assumed state.
+
+Without the watchdog, the Fire TV's API can't say whether the screen is on: a sleeping Fire TV stays on the network and keeps answering. So the state is assumed:
 
 - off after Home Assistant puts it to sleep, and while it's unreachable
 - on after Home Assistant wakes it or sends it anything
@@ -178,7 +199,7 @@ If you turn it on or off with its own remote, Home Assistant won't know until on
 
 Turning it on wakes the Fire TV over the network. On a Fire TV Edition TV that turns the screen on. A Fire TV Stick wakes too, but the TV it's plugged into only follows over HDMI-CEC, if that's enabled on the TV.
 
-This only works while the Fire TV is still on the network. The tested Toshiba stays reachable for 6 minutes after it goes to sleep, then suspends fully and drops off the network; after that it shows as off, and only its own remote or power button turns it on.
+The tested Toshiba stays on the network for 6 minutes after it goes to sleep, then suspends fully and drops off. From there, turning it on takes a Wake-on-LAN packet, which Home Assistant sends when it knows the Fire TV's [MAC address](#install); the Toshiba answered 4 seconds later. Without the MAC address, only its own remote or power button turns it on then.
 
 ## Troubleshooting
 
