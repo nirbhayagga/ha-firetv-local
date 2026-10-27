@@ -215,10 +215,8 @@ class FireTVClient:
             def scan(action: str) -> dict[str, Any]:
                 return {"direction": direction, "keyAction": {"keyActionType": action}}
 
-            if hold:
-                await self._hold("/v1/media?action=scan", scan, hold)
-            else:
-                await self.request("POST", "/v1/media?action=scan", scan("keyDownUp"))
+            # Always down then up: a Fire OS 6 TV answers keyDownUp with a 500 (a NullPointerException).
+            await self._hold("/v1/media?action=scan", scan, hold)
         else:
             raise ValueError(f"unknown command {command}")
 

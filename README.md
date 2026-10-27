@@ -4,7 +4,7 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 
 - No Amazon account, cloud or internet connection: pairing is a PIN on the TV.
 - No ADB, so it doesn't take the device's single ADB slot from other tools.
-- Power, D-pad and media buttons (held down too), volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included). Rewind and fast-forward are sent too, but untested on Fire OS 6.
+- Power, D-pad and media buttons (held down too), volume and mute, opening and browsing apps, a sleep timer, and typing into the TV's text boxes (any characters, emoji included). Rewind and fast-forward are sent as a key-down and key-up pair, which is what a Fire OS 6 TV accepts.
 - Found on the network by itself, and turned on from deep sleep with Wake-on-LAN.
 - Works with dashboard remotes: universal-remote-card's Fire TV layout and Firemote.
 

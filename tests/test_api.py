@@ -80,8 +80,10 @@ async def test_scan(client: FireTVClient, aioclient_mock: AiohttpClientMocker) -
         await client.press("fast_forward", 2)
     sleep.assert_awaited_once_with(2)
     assert [json.loads(data) for _, _, data, _ in aioclient_mock.mock_calls] == [
-        {"direction": "back", "keyAction": {"keyActionType": "keyDownUp"}},
-        {"direction": "forward", "keyAction": {"keyActionType": "keyDownUp"}},
+        {"direction": "back", "keyAction": {"keyActionType": "keyDown"}},
+        {"direction": "back", "keyAction": {"keyActionType": "keyUp"}},
+        {"direction": "forward", "keyAction": {"keyActionType": "keyDown"}},
+        {"direction": "forward", "keyAction": {"keyActionType": "keyUp"}},
         {"direction": "forward", "keyAction": {"keyActionType": "keyDown"}},
         {"direction": "forward", "keyAction": {"keyActionType": "keyUp"}},
     ]
