@@ -101,7 +101,9 @@ class WatchdogEntity(CoordinatorEntity[WatchdogCoordinator]):
         super().__init__(coordinator)
         entry = coordinator.config_entry
         self._attr_unique_id = f"{entry.entry_id}_{key}"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)})
+        # The name too: on Home Assistant 2025.9 an entity added before the TV's own entities would
+        # otherwise get an entity ID with "none" where the device name goes.
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry.entry_id)}, name=entry.title)
 
     @property
     def settings(self) -> dict[str, Any]:
