@@ -39,6 +39,9 @@ ATTR_ENTER = "enter"
 
 SERVICE_SET_SLEEP_TIMER = "set_sleep_timer"
 SERVICE_CLEAR_SLEEP_TIMER = "clear_sleep_timer"
+ATTR_NATIVE = "native"
+# The lengths the TV's own sleep timer (in its quick menu) offers, on a Fire OS 6 TV.
+NATIVE_SLEEP_TIMER_MINUTES = (5, 10, 15, 30, 60, 90, 120, 150, 180)
 ATTR_DURATION = "duration"
 # The sleep timer select's lengths, in minutes; the action takes any length from MIN to MAX.
 SLEEP_TIMER_PRESETS = (15, 30, 45, 60, 90, 120)

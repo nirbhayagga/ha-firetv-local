@@ -133,6 +133,6 @@ class SleepTimerSelect(FireTVEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         if option == SLEEP_TIMER_OFF:
-            self.coordinator.sleep_timer.clear()
+            await self.coordinator.clear_sleep_timer()
         else:
-            self.coordinator.sleep_timer.start(self._lengths()[option])
+            await self.coordinator.set_sleep_timer(self._lengths()[option])

@@ -114,6 +114,8 @@ data:
   duration: "01:15:00"
 ```
 
+With `native: true` and the [watchdog](#with-the-firetv-reclaim-watchdog) set up, the action also sets the Fire TV's own sleep timer (the one in its quick menu, which the watchdog drives through the remote API), with one of the lengths the TV offers: 5, 10, 15, 30, 60, 90, 120, 150 or 180 minutes. Home Assistant's timer then only backs it up: when it ends, it asks the watchdog whether the TV's timer is still running, and presses nothing if the TV has already gone to sleep or the timer was turned off on the TV.
+
 `firetv_local.clear_sleep_timer` cancels it, as does `off` on the select. When the timer ends, the TV goes to sleep the same way as turning it off, unless it's already off. Turning the TV off from Home Assistant in any other way clears the timer.
 
 It survives a Home Assistant restart. A timer that ended while Home Assistant was down puts the TV to sleep when it starts again, if it ended less than 5 minutes before; an older one is dropped.

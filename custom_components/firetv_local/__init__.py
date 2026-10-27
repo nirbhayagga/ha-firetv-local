@@ -16,6 +16,7 @@ from .api import FireTVClient
 from .const import (
     ATTR_DURATION,
     ATTR_ENTER,
+    ATTR_NATIVE,
     ATTR_TEXT,
     CONF_WATCHDOG_PASSWORD,
     CONF_WATCHDOG_URL,
@@ -59,7 +60,8 @@ SERVICES = {
         {
             vol.Required(ATTR_DURATION): vol.All(
                 cv.time_period, vol.Range(min=SLEEP_TIMER_MIN, max=SLEEP_TIMER_MAX)
-            )
+            ),
+            vol.Optional(ATTR_NATIVE, default=False): cv.boolean,
         },
         "async_set_sleep_timer",
     ),

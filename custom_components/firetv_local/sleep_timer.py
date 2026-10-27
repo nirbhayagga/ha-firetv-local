@@ -36,16 +36,17 @@ class SleepTimer:
         self,
         hass: HomeAssistant,
         entry_id: str,
-        ended: Callable[[], Awaitable[None]],
+        ended: Callable[[bool], Awaitable[None]],
         changed: Callable[[], None],
     ) -> None:
         self._hass = hass
         self._store = _store(hass, entry_id)
-        self._ended = ended  # puts the TV to sleep
+        self._ended = ended  # puts the TV to sleep; told whether the TV's own timer was set too
         self._changed = changed
         self._cancel: CALLBACK_TYPE | None = None
         self.ends: datetime | None = None
         self.duration: timedelta | None = None
+        self.native = False  # the TV's own timer was set as well, through the watchdog
 
     async def async_load(self) -> None:
         """Restores the timer from before a restart. One that ended while Home Assistant was down ends
@@ -57,11 +58,11 @@ class SleepTimer:
         if dt_util.utcnow() - ends > SLEEP_TIMER_GRACE:
             self._set(None, None)
         else:
-            self._set(ends, timedelta(seconds=data.get("duration", 0)))
+            self._set(ends, timedelta(seconds=data.get("duration", 0)), bool(data.get("native")))
 
-    def start(self, duration: timedelta) -> None:
+    def start(self, duration: timedelta, native: bool = False) -> None:
         """Starts the timer, or starts it again with the new length."""
-        self._set(dt_util.utcnow() + duration, duration)
+        self._set(dt_util.utcnow() + duration, duration, native)
 
     def clear(self) -> None:
         if self.ends is not None:
@@ -74,9 +75,9 @@ class SleepTimer:
             self._cancel()
             self._cancel = None
 
-    def _set(self, ends: datetime | None, duration: timedelta | None) -> None:
+    def _set(self, ends: datetime | None, duration: timedelta | None, native: bool = False) -> None:
         self.unload()
-        self.ends, self.duration = ends, duration
+        self.ends, self.duration, self.native = ends, duration, native
         if ends is not None:  # a time that's past fires right away
             self._cancel = async_track_point_in_utc_time(self._hass, self._end, ends)
         self._store.async_delay_save(self._data)
@@ -85,9 +86,14 @@ class SleepTimer:
     def _data(self) -> dict[str, Any]:
         if self.ends is None or self.duration is None:
             return {}
-        return {"ends": self.ends.isoformat(), "duration": self.duration.total_seconds()}
+        return {
+            "ends": self.ends.isoformat(),
+            "duration": self.duration.total_seconds(),
+            "native": self.native,
+        }
 
     async def _end(self, now: datetime) -> None:
         self._cancel = None
+        native = self.native
         self._set(None, None)
-        await self._ended()
+        await self._ended(native)

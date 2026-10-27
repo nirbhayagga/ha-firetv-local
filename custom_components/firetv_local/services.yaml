@@ -25,6 +25,10 @@ set_sleep_timer:
       example: "00:30:00"
       selector:
         duration:
+    native:
+      default: false
+      selector:
+        boolean:
 
 clear_sleep_timer:
   target:

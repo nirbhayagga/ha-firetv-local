@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable
 import contextlib
 from dataclasses import dataclass, replace
+from datetime import timedelta
 import re
 import time
 from typing import Any
@@ -27,6 +28,7 @@ from .const import (
     LIVE_STATE_MAX_AGE,
     LIVE_STATE_SETTLE,
     LOGGER,
+    NATIVE_SLEEP_TIMER_MINUTES,
     SCAN_INTERVAL,
     WAKE_ON_LAN_TIMEOUT,
     WATCHDOG_INTERVAL,
@@ -274,12 +276,49 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         else:
             await self.client.launch(target.split("/")[0])
 
-    async def _sleep_timer_ended(self) -> None:
+    async def set_sleep_timer(self, duration: timedelta, native: bool = False) -> None:
+        """Starts the sleep timer. With native, the TV's own timer is set too (through the watchdog,
+        which drives the TV's quick menu), and ours only backs it up: when it ends, the TV is asked
+        whether its timer is still running before anything is pressed."""
+        if native:
+            if self.watchdog is None:
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN, translation_key="native_timer_needs_watchdog"
+                )
+            minutes = int(duration.total_seconds() // 60)
+            if minutes not in NATIVE_SLEEP_TIMER_MINUTES or duration != timedelta(minutes=minutes):
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="native_timer_length",
+                    translation_placeholders={
+                        "lengths": ", ".join(str(m) for m in NATIVE_SLEEP_TIMER_MINUTES)
+                    },
+                )
+            await self.watchdog.sleep_timer(minutes)
+        self.sleep_timer.start(duration, native)
+
+    async def clear_sleep_timer(self) -> None:
+        """Clears the sleep timer, and the TV's own one if it was set with it."""
+        native = self.sleep_timer.native
+        self.sleep_timer.clear()
+        if native and self.watchdog is not None:
+            await self.watchdog.sleep_timer(0)
+
+    async def _sleep_timer_ended(self, native: bool) -> None:
         """Puts the TV to sleep, unless it's already off. No one's waiting on it, so errors are logged."""
         if self.watchdog is not None and self.watchdog.data is None and self.watchdog_first_refresh:
             # A timer that ended during a restart: let the watchdog say whether the TV is on first.
             with contextlib.suppress(Exception):
                 await asyncio.shield(self.watchdog_first_refresh)
+        if native and self.watchdog is not None:
+            # The TV's own timer has done it, or was turned off on the TV: nothing to press then.
+            # If the watchdog can't say, ours goes ahead as the backup.
+            try:
+                status = await self.watchdog.client.status()
+            except WatchdogError:
+                status = None
+            if status is not None and status.get("sleep_in") is None:
+                return
         if not self.is_on:
             return
         try:
@@ -431,6 +470,9 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
 
     async def launch(self, app: str) -> None:
         await self._run(self.client.launch(app))
+
+    async def sleep_timer(self, minutes: int) -> None:
+        await self._run(self.client.sleep_timer(minutes))
 
     async def _run[T](self, call: Awaitable[T]) -> T:
         try:

@@ -18,6 +18,7 @@ import voluptuous as vol
 
 from custom_components.firetv_local.api import CannotConnect, InvalidAuth
 from custom_components.firetv_local.const import DOMAIN, SCAN_INTERVAL
+from custom_components.firetv_local.watchdog import WatchdogCannotConnect, WatchdogError
 
 NOW = datetime(2026, 10, 26, 21, 0, tzinfo=UTC)
 MP = "media_player.living_room"
@@ -229,7 +230,95 @@ async def test_kept_across_a_reload_and_removed_with_the_entry(
     assert hass_storage[key]["data"] == {
         "ends": (NOW + timedelta(minutes=60)).isoformat(),
         "duration": 1800.0,
+        "native": False,
     }
     assert await hass.config_entries.async_remove(config_entry.entry_id)
     await hass.async_block_till_done()
     assert key not in hass_storage
+
+
+async def test_native_timer_sets_the_tvs_own(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await set_up(hass, watchdog_entry, freezer)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mock_watchdog.sleep_timer.return_value = {"note": "set", "sleep_in": 1800}
+    await hass.services.async_call(
+        DOMAIN, "set_sleep_timer", {"entity_id": MP, "duration": "00:30:00", "native": True}, blocking=True
+    )
+    mock_watchdog.sleep_timer.assert_awaited_once_with(30)
+    assert timer(hass) == ("0:30:00", (NOW + timedelta(minutes=30)).isoformat())
+
+    # The TV's own timer did it: nothing is pressed
+    mock_watchdog.status.return_value = {"paired": True, "keyboard": None, "sleep_in": None}
+    await wait(hass, freezer, 30)
+    assert ("sleep",) not in [c.args for c in mock_client.press.await_args_list]
+    assert timer(hass)[0] == "off"
+
+    # Turning it off here turns the TV's off too
+    await set_timer_native(hass, "00:15:00")
+    await hass.services.async_call(DOMAIN, "clear_sleep_timer", {"entity_id": MP}, blocking=True)
+    assert mock_watchdog.sleep_timer.await_args.args == (0,)
+    assert timer(hass)[0] == "off"
+
+
+async def test_native_timer_backs_up_the_tvs_own(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await set_up(hass, watchdog_entry, freezer)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    await set_timer_native(hass, "00:15:00")
+    # The watchdog can't say whether the TV's timer is still running: ours goes ahead
+    mock_watchdog.status.side_effect = WatchdogCannotConnect("down")
+    await wait(hass, freezer, 15)
+    mock_client.press.assert_awaited_with("sleep")
+
+    # The TV's timer is still running (it was set a moment later): ours presses too, which is harmless
+    await hass.services.async_call(MP_DOMAIN, "turn_on", {"entity_id": MP}, blocking=True)
+    mock_client.press.reset_mock()
+    mock_watchdog.status.side_effect = None
+    mock_watchdog.status.return_value = {"paired": True, "keyboard": None, "sleep_in": 3}
+    await set_timer_native(hass, "00:05:00")
+    await wait(hass, freezer, 5)
+    mock_client.press.assert_awaited_with("sleep")
+
+
+async def test_native_timer_errors(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await set_up(hass, watchdog_entry, freezer)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    with pytest.raises(HomeAssistantError, match="only takes 5, 10, 15, 30, 60, 90, 120, 150, 180 minutes"):
+        await set_timer_native(hass, "00:20:00")
+    mock_watchdog.sleep_timer.assert_not_awaited()
+    assert timer(hass)[0] == "off"
+
+    mock_watchdog.sleep_timer.side_effect = WatchdogError("not paired")
+    with pytest.raises(HomeAssistantError, match="not paired"):
+        await set_timer_native(hass, "00:15:00")
+    assert timer(hass)[0] == "off"  # nothing started when the TV's wasn't
+
+    # Without the watchdog there is no TV timer to set
+    assert await hass.config_entries.async_remove(watchdog_entry.entry_id)
+    await set_up(hass, config_entry, freezer)
+    with pytest.raises(HomeAssistantError, match="needs the firetv-reclaim watchdog"):
+        await set_timer_native(hass, "00:15:00")
+
+
+async def set_timer_native(hass: HomeAssistant, duration: str) -> None:
+    await hass.services.async_call(
+        DOMAIN, "set_sleep_timer", {"entity_id": MP, "duration": duration, "native": True}, blocking=True
+    )

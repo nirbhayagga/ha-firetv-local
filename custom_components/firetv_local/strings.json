@@ -182,6 +182,12 @@
     },
     "media_not_found": {
       "message": "Nothing to browse at {media_content_id}; the media browser only lists the apps."
+    },
+    "native_timer_needs_watchdog": {
+      "message": "The TV's own sleep timer needs the firetv-reclaim watchdog: set its address in the integration's options."
+    },
+    "native_timer_length": {
+      "message": "The TV's own sleep timer only takes {lengths} minutes."
     }
   },
   "services": {
@@ -206,6 +212,10 @@
         "duration": {
           "name": "Duration",
           "description": "How long until it sleeps, from 1 minute to 24 hours."
+        },
+        "native": {
+          "name": "TV's own timer",
+          "description": "Set the Fire TV's own sleep timer too, through the firetv-reclaim watchdog (it has to be paired with the TV). Only the lengths the TV offers: 5, 10, 15, 30, 60, 90, 120, 150 or 180 minutes."
         }
       }
     },

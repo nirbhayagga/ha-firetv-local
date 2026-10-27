@@ -103,6 +103,16 @@ class WatchdogClient:
             if isinstance(app, dict) and isinstance(app.get("id"), str) and isinstance(app.get("name"), str)
         ]
 
+    async def status(self) -> dict[str, Any]:
+        """{"paired": whether the watchdog is paired with the TV's remote API, "keyboard": ...,
+        "sleep_in": seconds until the TV's own sleep timer fires, read over ADB, or None}"""
+        return await self._post("/status")
+
+    async def sleep_timer(self, minutes: int) -> dict[str, Any]:
+        """Sets the TV's own sleep timer through its quick menu, or turns it off with 0. The watchdog
+        drives the menu with the remote API, so it has to be paired with the TV."""
+        return await self._post("/sleeptimer", {"minutes": minutes})
+
     async def launch(self, app: str) -> None:
         """Opens a package or <package>/<activity> over ADB."""
         await self._post("/launch", {"id": app})

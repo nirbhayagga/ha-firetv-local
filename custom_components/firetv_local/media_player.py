@@ -169,9 +169,10 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
             children_media_class=MediaClass.APP,
         )
 
-    async def async_set_sleep_timer(self, duration: timedelta) -> None:
-        """Puts the TV to sleep after duration; replaces a timer that's running."""
-        self.coordinator.sleep_timer.start(duration)
+    async def async_set_sleep_timer(self, duration: timedelta, native: bool = False) -> None:
+        """Puts the TV to sleep after duration; replaces a timer that's running. With native, the
+        TV's own timer is set as well, through the watchdog."""
+        await self.coordinator.set_sleep_timer(duration, native)
 
     async def async_clear_sleep_timer(self) -> None:
-        self.coordinator.sleep_timer.clear()
+        await self.coordinator.clear_sleep_timer()
