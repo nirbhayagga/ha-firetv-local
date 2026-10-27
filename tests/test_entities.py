@@ -166,11 +166,11 @@ async def test_play_media_opens_apps(hass: HomeAssistant, setup: AsyncMock) -> N
             blocking=True,
         )
         setup.launch.assert_awaited_with(package)
-    with pytest.raises(ServiceValidationError, match="not url"):
+    with pytest.raises(ServiceValidationError, match="music"):
         await hass.services.async_call(
             MP_DOMAIN,
             "play_media",
-            {"entity_id": MP, "media_content_type": "url", "media_content_id": "https://example.com/a.mp4"},
+            {"entity_id": MP, "media_content_type": "music", "media_content_id": "https://example.com/a.mp3"},
             blocking=True,
         )
 

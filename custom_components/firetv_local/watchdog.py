@@ -116,3 +116,14 @@ class WatchdogClient:
     async def launch(self, app: str) -> None:
         """Opens a package or <package>/<activity> over ADB."""
         await self._post("/launch", {"id": app})
+
+    async def launch_url(self, url: str, package: str | None = None) -> None:
+        """Opens a link or a deep link in the app that handles it (or in package), over ADB."""
+        body: dict[str, Any] = {"url": url}
+        if package:
+            body["id"] = package
+        await self._post("/launch", body)
+
+    async def restart_remote(self) -> None:
+        """Restarts the TV's remote API, which sometimes stops answering until it's restarted."""
+        await self._post("/restart-remote")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.media_player import (
@@ -90,6 +90,33 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
     def source(self) -> str | None:
         return self.app_name
 
+    def _playing(self, key: str) -> Any:
+        """What the watchdog read from the app's media session, while the TV is on."""
+        live = self.coordinator.live_state()
+        return live.get(key) if live and self.coordinator.is_on else None
+
+    @property
+    def media_title(self) -> str | None:
+        return self._playing("title")
+
+    @property
+    def media_artist(self) -> str | None:
+        return self._playing("artist")
+
+    @property
+    def media_album_name(self) -> str | None:
+        return self._playing("album")
+
+    @property
+    def media_position(self) -> int | None:
+        return self._playing("position")
+
+    @property
+    def media_position_updated_at(self) -> datetime | None:
+        if self._playing("position") is None:
+            return None
+        return datetime.fromtimestamp(self.coordinator.live_state()["checked"], UTC)
+
     @property
     def source_list(self) -> list[str]:
         return list(self.coordinator.data.apps) if self.coordinator.data else []
@@ -126,7 +153,11 @@ class FireTVMediaPlayer(FireTVEntity, MediaPlayerEntity):
         await self._call(self.coordinator.launch(self._package(source)))
 
     async def async_play_media(self, media_type: MediaType | str, media_id: str, **kwargs: Any) -> None:
-        """Opens an app by name or package; media type app, as the Android TV Remote integration has it."""
+        """Opens an app by name or package (media type app, as the Android TV Remote integration has
+        it), or a link or deep link (media type url, through the watchdog)."""
+        if media_type == MediaType.URL:
+            await self.coordinator.launch_url(media_id)
+            return
         if media_type != MediaType.APP:
             raise ServiceValidationError(
                 translation_domain=DOMAIN,

@@ -11,6 +11,9 @@
       },
       "update_apps": {
         "default": "mdi:update"
+      },
+      "restart_remote": {
+        "default": "mdi:restart"
       }
     },
     "number": {

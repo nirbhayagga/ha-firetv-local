@@ -27,6 +27,7 @@ Before the first release, these changed from the pre-release code (not a concern
 - `set_sleep_timer` with `native: true` sets the Fire TV's own sleep timer too, through the watchdog.
 
 # Changelog
+- With the watchdog: what's playing (title, artist, album, position) on the media player, `play_media` with the media type `url`, and a Restart remote API button.
 
 ## 0.1.0 (unreleased)
 

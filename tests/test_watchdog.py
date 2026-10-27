@@ -645,3 +645,72 @@ async def test_repair_notices_go_with_the_watchdog(
     assert (
         issue_registry.async_get_issue(DOMAIN, f"watchdog_unknown_device_{watchdog_entry.entry_id}") is None
     )
+
+
+async def test_now_playing_and_links(
+    hass: HomeAssistant,
+    mock_client: AsyncMock,
+    mock_watchdog: AsyncMock,
+    watchdog_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(datetime.fromtimestamp(NOW + 5, UTC))
+    reply = mock_watchdog.settings.return_value
+    reply["status"] |= {
+        "screen": "on",
+        "app": "org.jellyfin.androidtv",
+        "playback": "playing",
+        "title": "Big Buck Bunny",
+        "artist": "Blender Foundation",
+        "album": None,
+        "position": 754,
+    }
+    await setup(hass, watchdog_entry)
+    player = hass.states.get(MEDIA_PLAYER)
+    assert player.state == "playing"
+    assert player.attributes["media_title"] == "Big Buck Bunny"
+    assert player.attributes["media_artist"] == "Blender Foundation"
+    assert "media_album_name" not in player.attributes
+    assert player.attributes["media_position"] == 754
+    assert player.attributes["media_position_updated_at"] == datetime.fromtimestamp(NOW, UTC)
+
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {"entity_id": MEDIA_PLAYER, "media_content_type": "url", "media_content_id": "https://youtu.be/x"},
+        blocking=True,
+    )
+    mock_watchdog.launch_url.assert_awaited_once_with("https://youtu.be/x")
+
+    await hass.services.async_call(
+        "button", "press", {"entity_id": "button.living_room_restart_remote_api"}, blocking=True
+    )
+    mock_watchdog.restart_remote.assert_awaited_once()
+
+    mock_watchdog.launch_url.side_effect = WatchdogError("bad url")
+    with pytest.raises(HomeAssistantError, match="bad url"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {"entity_id": MEDIA_PLAYER, "media_content_type": "url", "media_content_id": "nope"},
+            blocking=True,
+        )
+
+
+async def test_links_need_the_watchdog(
+    hass: HomeAssistant, mock_client: AsyncMock, config_entry: MockConfigEntry
+) -> None:
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    with pytest.raises(HomeAssistantError, match="needs the firetv-reclaim watchdog"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": MEDIA_PLAYER,
+                "media_content_type": "url",
+                "media_content_id": "https://youtu.be/x",
+            },
+            blocking=True,
+        )

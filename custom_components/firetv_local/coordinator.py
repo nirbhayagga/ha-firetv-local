@@ -276,6 +276,12 @@ class FireTVCoordinator(DataUpdateCoordinator[FireTVState]):
         else:
             await self.client.launch(target.split("/")[0])
 
+    async def launch_url(self, url: str) -> None:
+        """Opens a link or a deep link on the TV, through the watchdog (the remote API can't)."""
+        if self.watchdog is None:
+            raise HomeAssistantError(translation_domain=DOMAIN, translation_key="url_needs_watchdog")
+        await self.watchdog.launch_url(url)
+
     async def set_sleep_timer(self, duration: timedelta, native: bool = False) -> None:
         """Starts the sleep timer. With native, the TV's own timer is set too (through the watchdog,
         which drives the TV's quick menu), and ours only backs it up: when it ends, the TV is asked
@@ -473,6 +479,12 @@ class WatchdogCoordinator(DataUpdateCoordinator[WatchdogState]):
 
     async def sleep_timer(self, minutes: int) -> None:
         await self._run(self.client.sleep_timer(minutes))
+
+    async def launch_url(self, url: str) -> None:
+        await self._run(self.client.launch_url(url))
+
+    async def restart_remote(self) -> None:
+        await self._run(self.client.restart_remote())
 
     async def _run[T](self, call: Awaitable[T]) -> T:
         try:

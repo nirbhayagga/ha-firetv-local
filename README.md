@@ -28,7 +28,7 @@ Without it, give the Fire TV a fixed address in your router, or use **Reconfigur
 
 | Entity | What it does |
 |---|---|
-| `media_player.<name>` | on/off, volume up/down, mute, play/pause, pause, **source** or `play_media` to open an app, and browsing the apps |
+| `media_player.<name>` | on/off, volume up/down, mute, play/pause, pause, **source** or `play_media` to open an app, `play_media` with the media type `url` to open a link or deep link (through the watchdog), browsing the apps, and with the watchdog what's playing: title, artist, album and position |
 | `remote.<name>` | buttons with `remote.send_command`, apps as **activities**, on/off, and the `firetv_local.send_text` action |
 | `text.<name>_text_box` | the text box open on the TV: setting it types there, for dashboards |
 | `select.<name>_sleep_timer` | starts the [sleep timer](#sleep-timer), or clears it with Off |
@@ -89,6 +89,17 @@ target:
 data:
   media_content_type: app
   media_content_id: Jellyfin
+```
+
+With the [watchdog](#with-the-firetv-reclaim-watchdog), the media type `url` opens a link or a deep link in the app that handles it, e.g. a YouTube video or a Jellyfin item:
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.living_room_tv
+data:
+  media_content_type: url
+  media_content_id: "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 ```
 
 Type into the text box that's open on the TV (it replaces what's there), and optionally press its Next/Go key:
@@ -178,6 +189,7 @@ Clearing a field clears the setting.
 | `number.<name>_screensaver_run_time` | seconds the screensaver plays before the TV sleeps, 0 for never; with Aerial Views installed |
 | `button.<name>_apply_settings_again` | applies everything again now |
 | `button.<name>_update_apps` | installs newer releases of the apps the watchdog installed |
+| `button.<name>_restart_remote_api` | restarts the TV's remote API over ADB, for when it stops answering Home Assistant |
 | `binary_sensor.<name>_home_and_buttons` | whether the helper behind the Home and button settings is running; unknown when nothing is set to open |
 | `sensor.<name>_adb_connection` | whether the watchdog can reach the TV over ADB: connected, waiting for you to allow USB debugging on the TV, or held by another computer |
 | `sensor.<name>_last_boot` | when the TV last booted from scratch |

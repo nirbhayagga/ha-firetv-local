@@ -83,6 +83,9 @@
       },
       "update_apps": {
         "name": "Update apps"
+      },
+      "restart_remote": {
+        "name": "Restart remote API"
       }
     },
     "number": {
@@ -157,7 +160,7 @@
       "message": "No app named {app}. Use a name from the list or a package name."
     },
     "unsupported_media_type": {
-      "message": "Only apps can be played, with media type app and an app name or package name, not {media_type}."
+      "message": "Media type {media_type} can't be played: use app with an app name or package name, or url with a link or deep link."
     },
     "unknown_command": {
       "message": "Unknown command {command}. Known commands: {commands}, and androidtv's names such as UP, CENTER or input text \"…\"."
@@ -188,6 +191,9 @@
     },
     "native_timer_length": {
       "message": "The TV's own sleep timer only takes {lengths} minutes."
+    },
+    "url_needs_watchdog": {
+      "message": "Opening a link needs the firetv-reclaim watchdog: set its address in the integration's options."
     }
   },
   "services": {
