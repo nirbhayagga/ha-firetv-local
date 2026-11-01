@@ -23,7 +23,7 @@ jobs:
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '/^## / { p = $2 == v; next } p' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::CHANGELOG.md has no section for ${GITHUB_REF_NAME#v}"; exit 1; }
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           body_path: notes.md
           prerelease: ${{ contains(github.ref_name, '-') }}
