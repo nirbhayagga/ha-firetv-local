@@ -8,6 +8,10 @@ A Home Assistant integration that controls an Amazon Fire TV (a Fire TV Edition 
 - Found on the network by itself, and turned on from deep sleep with Wake-on-LAN.
 - Works with dashboard remotes: universal-remote-card's Fire TV layout and Firemote.
 
+| The device page, with the watchdog's settings | What's playing |
+| --- | --- |
+| ![The Fire TV's device page in Home Assistant: media player, remote, sleep timer, text box and the watchdog's button and app settings](docs/device.png) | ![The media player showing Big Buck Bunny playing in YouTube, with play, volume and power controls](docs/media-player.png) |
+
 ## Install
 
 1. In HACS, open the menu > Custom repositories, add `https://github.com/nirbhayagga/ha-firetv-local` as an Integration, and download **Fire TV Local**.
