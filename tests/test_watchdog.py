@@ -714,3 +714,21 @@ async def test_links_need_the_watchdog(
             },
             blocking=True,
         )
+
+
+async def test_slow_requests_get_time() -> None:
+    """Walking the quick menu and ADB right after a wake take longer than reading a file: found on
+    the TV, where the sleep timer was set but Home Assistant had given up after ten seconds."""
+    client = WatchdogClient(AsyncMock(), "http://watchdog:8080", "", "10.0.0.5:5555")
+    client._post = AsyncMock(return_value={})
+    await client.sleep_timer(30)
+    assert client._post.await_args.args[2] >= 30
+    for call in (
+        client.launch("org.example"),
+        client.launch_url("https://youtu.be/x"),
+        client.restart_remote(),
+    ):
+        client._post.reset_mock()
+        await call
+        waited = client._post.await_args.kwargs.get("wait") or client._post.await_args.args[2]
+        assert waited >= 60

@@ -12,9 +12,11 @@ from typing import Any
 import aiohttp
 
 # Seconds to wait for an answer. Reading the TV's apps or choices over ADB takes a few seconds, and
-# longer when it has just woken; the other requests only read or write a file.
+# longer when it has just woken; the sleep timer walks Amazon's quick menu step by step (about 10 s,
+# twice that when a running timer is turned off first); the other requests only read or write a file.
 TIMEOUT = 10
 ADB_TIMEOUT = 60
+MENU_TIMEOUT = 45
 
 
 class WatchdogError(Exception):
@@ -111,19 +113,19 @@ class WatchdogClient:
     async def sleep_timer(self, minutes: int) -> dict[str, Any]:
         """Sets the TV's own sleep timer through its quick menu, or turns it off with 0. The watchdog
         drives the menu with the remote API, so it has to be paired with the TV."""
-        return await self._post("/sleeptimer", {"minutes": minutes})
+        return await self._post("/sleeptimer", {"minutes": minutes}, MENU_TIMEOUT)
 
     async def launch(self, app: str) -> None:
         """Opens a package or <package>/<activity> over ADB."""
-        await self._post("/launch", {"id": app})
+        await self._post("/launch", {"id": app}, ADB_TIMEOUT)
 
     async def launch_url(self, url: str, package: str | None = None) -> None:
         """Opens a link or a deep link in the app that handles it (or in package), over ADB."""
         body: dict[str, Any] = {"url": url}
         if package:
             body["id"] = package
-        await self._post("/launch", body)
+        await self._post("/launch", body, ADB_TIMEOUT)
 
     async def restart_remote(self) -> None:
         """Restarts the TV's remote API, which sometimes stops answering until it's restarted."""
-        await self._post("/restart-remote")
+        await self._post("/restart-remote", wait=ADB_TIMEOUT)
