@@ -28,7 +28,7 @@ class TextBox(FireTVEntity, TextEntity):
 
     _attr_translation_key = "text_box"
     _attr_mode = TextMode.TEXT
-    _attr_native_value: str | None = None
+    _attr_native_value: str | None = ""  # empty, not "unknown", until something is typed from here
 
     def __init__(self, coordinator: FireTVCoordinator) -> None:
         super().__init__(coordinator, "text_box")

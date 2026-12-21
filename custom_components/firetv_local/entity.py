@@ -28,16 +28,19 @@ class FireTVEntity(CoordinatorEntity[FireTVCoordinator]):
         super().__init__(coordinator)
         entry = coordinator.config_entry
         self._attr_unique_id = f"{entry.entry_id}_{key}"
+        # Built in one go: DeviceInfo became a dataclass that warns when its keys are set afterwards.
+        extra: dict[str, Any] = {}
+        if coordinator.mac:
+            extra["connections"] = {(CONNECTION_NETWORK_MAC, coordinator.mac)}
+        if coordinator.sw_version:  # left out when unknown, so it doesn't clear one read earlier
+            extra["sw_version"] = coordinator.sw_version
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
             name=entry.title,
             manufacturer="Amazon",
             model="Fire TV",
+            **extra,
         )
-        if coordinator.mac:
-            self._attr_device_info["connections"] = {(CONNECTION_NETWORK_MAC, coordinator.mac)}
-        if coordinator.sw_version:  # left out when unknown, so it doesn't clear one read earlier
-            self._attr_device_info["sw_version"] = coordinator.sw_version
         self._host = entry.data[CONF_HOST]
 
     @property

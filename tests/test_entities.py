@@ -321,7 +321,7 @@ async def test_errors(hass: HomeAssistant, setup: AsyncMock, config_entry: MockC
 
 async def test_text_box(hass: HomeAssistant, setup: AsyncMock) -> None:
     text = "text.living_room_text_box"
-    assert hass.states.get(text).state == "unknown"
+    assert hass.states.get(text).state == ""
     await hass.services.async_call(
         "text", "set_value", {"entity_id": text, "value": "the bear"}, blocking=True
     )
