@@ -41,5 +41,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install ${{ matrix.packages }} ruff
+      # Again under Home Assistant's own pins, as its CI does: pip doesn't apply them by itself, and the
+      # newest releases can break the test plugin (habluetooth 10 dropped a function it patches).
+      - run: pip install ${{ matrix.packages }} -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).parent / "package_constraints.txt")')"
       - run: ruff check . && ruff format --check .
       - run: pytest -q
