@@ -258,7 +258,7 @@ pytest
 
 Releases are `v*` tags matching `version` in `manifest.json`; the tag's section of [CHANGELOG.md](CHANGELOG.md) becomes the release notes. CI runs the tests against the newest Home Assistant and the oldest one `hacs.json` allows.
 
-`brand/` holds the icon and logo in [home-assistant/brands](https://github.com/home-assistant/brands)' sizes; Home Assistant only shows them once they're submitted there under `custom_integrations/firetv_local`.
+`custom_components/firetv_local/brand/` holds the icon and logo. Home Assistant 2026.3 and later show them from there, so they aren't in [home-assistant/brands](https://github.com/home-assistant/brands); older versions show a placeholder.
 
 ## License
 
